@@ -139,6 +139,21 @@ fn unit(service: Service) -> String {
     }
 }
 
+/// The unit that gives the network back when the computer starts, after a tunnel that did not end well (the power
+/// went): it starts no tunnel.
+const AT_START: &str = "tunnel-cleanup";
+
+fn at_start_unit() -> String {
+    format!(
+        "[Unit]\nDescription=tunnel: gives the network back at start, after a tunnel that did not end well\nAfter=local-fs.target\n\n\
+         [Service]\nType=oneshot\nExecStart={BINARY} run cleanup\n\n[Install]\nWantedBy=multi-user.target\n"
+    )
+}
+
+fn at_start_path() -> PathBuf {
+    PathBuf::from(format!("/etc/systemd/system/{AT_START}.service"))
+}
+
 fn unit_path(service: Service) -> PathBuf {
     PathBuf::from(format!("/etc/systemd/system/{}.service", service.name()))
 }
@@ -181,7 +196,9 @@ pub fn install() -> io::Result<()> {
     for service in [Service::Client, Service::Server] {
         fs::write(unit_path(service), unit(service))?;
     }
-    run("systemctl", &["daemon-reload"])
+    fs::write(at_start_path(), at_start_unit())?;
+    run("systemctl", &["daemon-reload"])?;
+    run("systemctl", &["enable", "--quiet", AT_START])
 }
 
 pub fn start(service: Service) -> io::Result<()> {
@@ -269,6 +286,8 @@ pub fn remove(port: Option<u16>) -> io::Result<()> {
         let _ = stop(service);
         let _ = fs::remove_file(unit_path(service));
     }
+    let _ = run("systemctl", &["disable", "--quiet", AT_START]);
+    let _ = fs::remove_file(at_start_path());
     let _ = run("systemctl", &["daemon-reload"]);
     cleanup();
     if let Some(port) = port {

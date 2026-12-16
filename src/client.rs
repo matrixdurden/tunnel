@@ -9,7 +9,7 @@
 use crate::desync;
 use crate::h2io;
 use crate::state::{self, Mode};
-use crate::{dns, doh::Doh, net, remote::Remote, system};
+use crate::{dns, doh::Doh, net, remote::Remote, stats, system};
 use ipstack::{IpStackStream, TcpConfig};
 use std::io;
 use std::net::SocketAddr;
@@ -59,6 +59,7 @@ pub async fn run(mode: Mode, stop: impl Future<Output = ()>) -> io::Result<()> {
     config.with_tcp_config(tcp);
     let mut stack = ipstack::IpStack::new(config, device);
     let _ready = state::Ready::mark()?;
+    let _counts = stats::Writer::start(system::Service::Client);
     crate::say(match mode {
         Mode::Dpi => "on: dpi",
         Mode::On => "on: through the server",
@@ -103,10 +104,11 @@ fn carried(to: SocketAddr) -> bool {
     }
 }
 
-async fn carry_tcp(client: &Client, mut tcp: ipstack::IpStackTcpStream, to: SocketAddr) -> io::Result<()> {
+async fn carry_tcp(client: &Client, tcp: ipstack::IpStackTcpStream, to: SocketAddr) -> io::Result<()> {
     if !carried(to) {
         return Ok(());
     }
+    let mut tcp = stats::Counted::new(tcp);
     if to.port() == 53 {
         // DNS over TCP: each message after its length.
         loop {
@@ -131,8 +133,9 @@ async fn carry_tcp(client: &Client, mut tcp: ipstack::IpStackTcpStream, to: Sock
     Ok(())
 }
 
-async fn carry_udp(client: &Client, mut udp: ipstack::IpStackUdpStream, mode: Mode) -> io::Result<()> {
+async fn carry_udp(client: &Client, udp: ipstack::IpStackUdpStream, mode: Mode) -> io::Result<()> {
     let to = udp.peer_addr();
+    let mut udp = stats::Counted::new(udp);
     let mut buf = vec![0; 65535];
     if to.port() == 53 {
         loop {
@@ -179,7 +182,7 @@ async fn carry_udp(client: &Client, mut udp: ipstack::IpStackUdpStream, mode: Mo
 }
 
 /// Datagrams between the stack and a stream to the server, until either ends.
-async fn relay_stack(mut udp: ipstack::IpStackUdpStream, stream: h2io::H2Stream) -> io::Result<()> {
+async fn relay_stack<U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut udp: U, stream: h2io::H2Stream) -> io::Result<()> {
     let (mut from_server, mut to_server) = tokio::io::split(stream);
     let mut buf = vec![0; 65535];
     let mut datagram = Vec::new();

@@ -73,6 +73,11 @@ pub fn ready() -> bool {
     file("client.ready").exists()
 }
 
+/// When the client's traffic went into the tunnel.
+pub fn ready_since() -> Option<std::time::SystemTime> {
+    fs::metadata(file("client.ready")).ok()?.modified().ok()
+}
+
 /// Takes away a mark a client that did not end well left.
 pub fn unready() {
     let _ = fs::remove_file(file("client.ready"));

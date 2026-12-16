@@ -16,8 +16,10 @@ mod remote;
 mod report;
 mod server;
 mod state;
+mod stats;
 mod system;
 mod tls;
+mod tui;
 
 use link::Link;
 use state::{Mode, ServerSettings};
@@ -32,7 +34,7 @@ tunnel: this computer's traffic past network blocks
   tunnel dpi              over this computer's own connection, past DPI filters: no server
   tunnel on <link>        all traffic through your server; the link is kept, later `tunnel on` is enough
   tunnel off              back to the normal connection (stops the server too)
-  tunnel                  what is on
+  tunnel                  what is on: a screen in a terminal (d dpi, o on, x off, r report, q quit), a line otherwise
   tunnel server [address] makes this computer a server and prints its link; the address is the one clients
                           dial (found by itself when left out)
   tunnel report           writes tunnel-report.txt here, to send when something does not work: what is on,
@@ -264,7 +266,8 @@ fn main() -> ExitCode {
     let args = answering(args);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match words.as_slice() {
-        [] => status(),
+        [] if std::io::IsTerminal::is_terminal(&std::io::stdout()) => tui::run(),
+        [] | ["status"] => status(),
         ["dpi"] => turn_on(Mode::Dpi, None),
         ["on"] => turn_on(Mode::On, None),
         ["on", link] => turn_on(Mode::On, Some(link)),

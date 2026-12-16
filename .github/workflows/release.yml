@@ -70,12 +70,14 @@ jobs:
           tunnel version
           sudo tunnel dpi
           tunnel
+          systemctl is-enabled tunnel-cleanup
           curl -fsS -o /dev/null -w "example.com %{http_code}\n" https://example.com
           getent hosts example.com
           sudo tunnel report && grep -A3 'checks now' tunnel-report.txt
           sudo tunnel off
           sudo tunnel remove
           if [ -e /usr/local/bin/tunnel ]; then echo "tunnel is still installed"; exit 1; fi
+          if [ -e /etc/systemd/system/tunnel-cleanup.service ]; then echo "the start-up cleanup is still there"; exit 1; fi
           curl -fsS -o /dev/null -w "after removal %{http_code}\n" https://example.com
 
   try-windows:
@@ -94,6 +96,7 @@ jobs:
           tunnel version
           tunnel dpi; if ($LASTEXITCODE) { throw 'dpi' }
           tunnel
+          cmd /c "schtasks /query /tn tunnel-cleanup >nul 2>&1"; if ($LASTEXITCODE) { throw 'no start-up cleanup' }
           curl.exe -fsS -o NUL -w "example.com %{http_code}`n" https://example.com; if ($LASTEXITCODE) { throw 'example.com' }
           # Run where an administrator's terminal opens, the report goes to the desktop.
           Push-Location "$env:SystemRoot\System32"; tunnel report; Pop-Location
@@ -105,5 +108,6 @@ jobs:
           tunnel off; if ($LASTEXITCODE) { throw 'off' }
           tunnel remove; if ($LASTEXITCODE) { throw 'remove' }
           if (Test-Path "$env:ProgramFiles\tunnel") { throw 'the program folder is still there' }
+          cmd /c "schtasks /query /tn tunnel-cleanup >nul 2>&1"; if (-not $LASTEXITCODE) { throw 'the start-up cleanup is still there' }
           if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -like "*$env:ProgramFiles\tunnel*") { throw 'the PATH entry is still there' }
           curl.exe -fsS -o NUL -w "after removal %{http_code}`n" https://example.com

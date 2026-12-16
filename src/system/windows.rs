@@ -47,6 +47,13 @@ fn run(program: &str, args: &[&str]) -> io::Result<()> {
     Err(io::Error::other(format!("{program} {}: {said}", args.join(" "))))
 }
 
+/// The task that gives the network back when the computer starts.
+const AT_START: &str = "tunnel-cleanup";
+
+fn succeeds(program: &str, args: &[&str]) -> bool {
+    Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+}
+
 fn powershell(script: &str) -> io::Result<()> {
     run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
 }
@@ -267,6 +274,12 @@ pub fn install() -> io::Result<()> {
     if !std::env::var("PATH").unwrap_or_default().split(';').any(|p| p.eq_ignore_ascii_case(&folder)) {
         powershell(&path_script(true))?;
     }
+    // When the computer starts, the network is given back from a tunnel that did not end well (the power went, a
+    // shutdown cut short): the DNS policy outlives the interface. It starts no tunnel.
+    if !succeeds("schtasks", &["/query", "/tn", AT_START]) {
+        let command = format!("\"{}\" run cleanup", target.display());
+        run("schtasks", &["/create", "/tn", AT_START, "/sc", "onstart", "/ru", "SYSTEM", "/rl", "HIGHEST", "/tr", &command, "/f"])?;
+    }
     let manager = manager(ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)?;
     for (service, role, shown) in [(Service::Client, "client", "tunnel client"), (Service::Server, "server", "tunnel server")] {
         let name = service.name();
@@ -407,6 +420,7 @@ pub fn remove(port: Option<u16>) -> io::Result<()> {
         }
     }
     cleanup();
+    let _ = run("schtasks", &["/delete", "/tn", AT_START, "/f"]);
     if let Some(port) = port {
         close_port(port);
     }

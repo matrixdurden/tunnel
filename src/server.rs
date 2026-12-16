@@ -8,7 +8,7 @@
 use crate::desync;
 use crate::h2io::{self, H2Stream};
 use crate::state::ServerSettings;
-use crate::{doh::Doh, dns, net, tls};
+use crate::{doh::Doh, dns, net, stats, tls};
 use bytes::Bytes;
 use h2::server::SendResponse;
 use std::io;
@@ -59,6 +59,7 @@ pub async fn serve(settings: ServerSettings) -> io::Result<()> {
     let shared = Arc::new(Shared { token: settings.token.clone(), own, doh: Doh::default(), cache: dns::Cache::default() });
     let listener = listen(settings.port)?;
     crate::say(&format!("the server listens on port {}", settings.port));
+    let _counts = stats::Writer::start(crate::system::Service::Server);
     loop {
         let (tcp, from) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -139,14 +140,14 @@ async fn request_of(request: http::Request<h2::RecvStream>, mut respond: SendRes
                 }
             };
             let send = answer(&mut respond, 200, false)?;
-            let mut stream = H2Stream::new(send, receive);
+            let mut stream = stats::Counted::new(H2Stream::new(send, receive));
             let _ = desync::carry(&mut stream, target, to).await;
             Ok(())
         }
         ("/u", Some(to)) => {
             let socket = net::udp(to).await?;
             let send = answer(&mut respond, 200, false)?;
-            let stream = H2Stream::new(send, receive);
+            let stream = stats::Counted::new(H2Stream::new(send, receive));
             relay_datagrams(stream, socket).await
         }
         _ => {
@@ -157,7 +158,7 @@ async fn request_of(request: http::Request<h2::RecvStream>, mut respond: SendRes
 }
 
 /// Datagrams between a stream and a UDP socket, until either side ends or a minute passes without one.
-pub async fn relay_datagrams(stream: H2Stream, socket: tokio::net::UdpSocket) -> io::Result<()> {
+pub async fn relay_datagrams<S: tokio::io::AsyncRead + tokio::io::AsyncWrite>(stream: S, socket: tokio::net::UdpSocket) -> io::Result<()> {
     let (mut from_stream, mut to_stream) = tokio::io::split(stream);
     let mut datagram = Vec::new();
     let mut buf = vec![0; 65535];
