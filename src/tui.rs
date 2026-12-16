@@ -323,7 +323,7 @@ pub fn run() -> io::Result<()> {
             _ => continue,
         };
         view.said = worth(command(&args));
-        if args == ["update"] && view.said.iter().any(|l| l.contains('→')) {
+        if args == ["update"] && view.said.iter().any(|l| l.starts_with("tunnel updated:")) {
             // The program on disk is the new one now: the screen goes on in it.
             ratatui::restore();
             return restart_screen();

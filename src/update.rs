@@ -105,7 +105,7 @@ pub fn run() -> io::Result<()> {
     for service in &running {
         system::start(*service)?;
     }
-    println!("tunnel {current} → {version}");
+    println!("tunnel updated: {current} to {version}");
     Ok(())
 }
 

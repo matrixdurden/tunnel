@@ -90,7 +90,7 @@ jobs:
           echo "before: $(tunnel version)"
           sudo tunnel dpi
           sudo tunnel update | tee /tmp/updated
-          grep -q '→' /tmp/updated
+          grep -q 'tunnel updated:' /tmp/updated
           test "v$(tunnel version)" = "$GITHUB_REF_NAME"
           systemctl is-active tunnel-client
           sudo tunnel update | grep -q 'is the latest'
@@ -137,7 +137,7 @@ jobs:
           "before: $(tunnel version)"
           tunnel dpi; if ($LASTEXITCODE) { throw 'dpi' }
           $updated = (tunnel update) -join "`n"; $updated
-          if ($updated -notmatch '→') { throw 'no update' }
+          if ($updated -notmatch 'tunnel updated:') { throw 'no update' }
           if ("v$(tunnel version)" -ne $env:GITHUB_REF_NAME) { throw 'not the new version' }
           if ((Get-Service tunnel-client).Status -ne 'Running') { throw 'the client did not start again' }
           if (((tunnel update) -join ' ') -notmatch 'is the latest') { throw 'not the latest' }
