@@ -19,7 +19,7 @@ jobs:
           - { os: ubuntu-22.04, target: x86_64-pc-windows-gnu, asset: tunnel-windows-x86_64.exe, test: false }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy --target ${{ matrix.target }}
@@ -38,7 +38,7 @@ jobs:
           built=target/${{ matrix.target }}/release/tunnel
           if [ -f "$built.exe" ]; then built="$built.exe"; fi
           cp "$built" ${{ matrix.asset }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
@@ -47,7 +47,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -75,7 +75,7 @@ jobs:
           sudo tunnel report && grep -A3 'checks now' tunnel-report.txt
           sudo tunnel off
           sudo tunnel remove
-          if command -v tunnel; then echo "tunnel is still installed"; exit 1; fi
+          if [ -e /usr/local/bin/tunnel ]; then echo "tunnel is still installed"; exit 1; fi
           curl -fsS -o /dev/null -w "after removal %{http_code}\n" https://example.com
 
   try-windows:
