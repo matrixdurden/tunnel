@@ -139,14 +139,14 @@ fn unit(service: Service) -> String {
     }
 }
 
-/// The unit that gives the network back when the computer starts, after a tunnel that did not end well (the power
-/// went): it starts no tunnel.
+/// The unit that runs when the computer starts: it gives the network back from a tunnel that did not end well (the
+/// power went), and turns on again what the person left on (`tunnel run start-up`).
 const AT_START: &str = "tunnel-cleanup";
 
 fn at_start_unit() -> String {
     format!(
-        "[Unit]\nDescription=tunnel: gives the network back at start, after a tunnel that did not end well\nAfter=local-fs.target\n\n\
-         [Service]\nType=oneshot\nExecStart={BINARY} run cleanup\n\n[Install]\nWantedBy=multi-user.target\n"
+        "[Unit]\nDescription=tunnel: at start, the network given back and what was on turned on again\nAfter=local-fs.target\n\n\
+         [Service]\nType=oneshot\nExecStart={BINARY} run start-up\n\n[Install]\nWantedBy=multi-user.target\n"
     )
 }
 
@@ -204,6 +204,20 @@ pub fn install() -> io::Result<()> {
 pub fn start(service: Service) -> io::Result<()> {
     let _ = run("systemctl", &["reset-failed", service.name()]);
     run("systemctl", &["restart", service.name()])
+}
+
+/// Starts a service without waiting for it: at start, the client waits for the network.
+pub fn start_soon(service: Service) -> io::Result<()> {
+    run("systemctl", &["start", "--no-block", service.name()])
+}
+
+/// Puts a new program in the place of the installed one; the running one goes on until it is started again.
+pub fn replace_program(program: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let temporary = format!("{BINARY}.new");
+    fs::write(&temporary, program)?;
+    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o755))?;
+    fs::rename(&temporary, BINARY)
 }
 
 pub fn stop(service: Service) -> io::Result<()> {

@@ -27,26 +27,33 @@ on the PATH). Run again, it updates. `tunnel remove` takes everything away.
 ## Commands
 
 ```
+tunnel                    a screen in a terminal: what is on, the speed, the log; the mode is chosen with the arrows
 tunnel dpi                over this computer's own connection, past DPI filters: no server
 tunnel on <link>          all traffic through your server; the link is kept, later `tunnel on` is enough
 tunnel off                back to the normal connection (stops the server too)
-tunnel                    what is on: in a terminal, a screen (d dpi, o on, x off, r report, q quit)
 tunnel server [address]   makes this computer a server and prints its link
+tunnel server off         stops the server alone
+tunnel status             what is on, in a line
+tunnel update             installs the latest release, and starts again what was running
 tunnel report             writes tunnel-report.txt here, to send when something does not work
 tunnel remove             removes tunnel and everything it added
 tunnel version            which tunnel this is
 ```
 
-Every command but `tunnel` and `tunnel version` needs administrator rights and asks for them by itself: sudo on Linux,
-Windows' own prompt on Windows. The first such command installs the program and its two services, if
-the install command did not; `tunnel remove` takes them away. The tunnel never starts with the
-computer: it is on only after `tunnel dpi` or `tunnel on`, until `tunnel off`. When the computer starts, a small step
-(`tunnel-cleanup`: a systemd unit, or a Windows task) gives the network back from a tunnel that did not end well, the
-power cut while it was on; it starts no tunnel.
+Every command but `tunnel`, `tunnel status` and `tunnel version` needs administrator rights and asks for them by itself:
+sudo on Linux, Windows' own prompt on Windows. The tunnel runs in the background: the terminal can be closed.
 
-In a terminal, `tunnel` alone is a screen: the version, what is on and since when, the speed each way, the connections,
-the server and the last log lines, refreshed every second; `d`, `o` and `x` turn it on and off, `r` writes the report.
-The terminal can be closed: the tunnel runs in the background.
+What is on when the computer shuts down is on again when it starts, in the same mode; `tunnel off` leaves it off. A
+small step when the computer starts (`tunnel-cleanup`: a systemd unit, or a Windows task) first gives the network back
+from a tunnel that did not end well, the power cut while it was on, then turns on what was on. In the `on` mode the
+client tries the server for a minute and a half, while the network comes up.
+
+## The screen
+
+In a terminal, `tunnel` alone shows the version and a newer release when there is one, what is on and since when, the
+speed each way over the last minute, what was carried and the connections open, the server and the last log lines,
+refreshed every second. The mode is chosen in a list with the arrows and Enter: off, dpi, on (the link is asked for
+the first time) and the server; `u` updates, `r` writes the report, `q` quits.
 
 WSL goes through the Windows tunnel, DNS included: run tunnel on Windows, not inside WSL.
 

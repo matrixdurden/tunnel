@@ -20,6 +20,7 @@ mod stats;
 mod system;
 mod tls;
 mod tui;
+mod update;
 
 use link::Link;
 use state::{Mode, ServerSettings};
@@ -31,18 +32,21 @@ use system::Service;
 const HELP: &str = "\
 tunnel: this computer's traffic past network blocks
 
+  tunnel                  a screen in a terminal: what is on, the speed, the log; choose the mode with the arrows
   tunnel dpi              over this computer's own connection, past DPI filters: no server
   tunnel on <link>        all traffic through your server; the link is kept, later `tunnel on` is enough
   tunnel off              back to the normal connection (stops the server too)
-  tunnel                  what is on: a screen in a terminal (d dpi, o on, x off, r report, q quit), a line otherwise
   tunnel server [address] makes this computer a server and prints its link; the address is the one clients
                           dial (found by itself when left out)
+  tunnel server off       stops the server alone
+  tunnel status           what is on, in a line
+  tunnel update           installs the latest release, and starts again what was running
   tunnel report           writes tunnel-report.txt here, to send when something does not work: what is on,
                           checks of this network and the last log lines; it holds no keys or tokens
   tunnel remove           removes tunnel and everything it added
   tunnel version          which tunnel this is
 
-The tunnel does not start with the computer: it is on only after `tunnel dpi` or `tunnel on`, until `tunnel off`.";
+What is on when the computer shuts down is on again when it starts: `tunnel off` leaves it off.";
 
 pub use log::say;
 
@@ -95,7 +99,7 @@ fn foreground(service: Service) -> io::Result<()> {
     run_role(service, stop_signal())
 }
 
-fn privileged() -> io::Result<()> {
+pub fn privileged() -> io::Result<()> {
     if system::admin() { Ok(()) } else { Err(system::elevate()) }
 }
 
@@ -122,6 +126,7 @@ fn settled(service: Service) -> io::Result<()> {
 fn turn_on(mode: Mode, link: Option<&str>) -> io::Result<()> {
     privileged()?;
     system::own_connections_outside();
+    let link_given = link;
     if let Some(text) = link {
         let link = Link::parse(text).map_err(io::Error::other)?;
         // A link is tried before anything changes: one that does not work leaves the computer as it is.
@@ -137,12 +142,18 @@ fn turn_on(mode: Mode, link: Option<&str>) -> io::Result<()> {
         Mode::On => Some(state::link().ok_or_else(|| io::Error::other("there is no link yet: tunnel on <link>"))?),
         Mode::Dpi => None,
     };
+    if let (Some(link), None) = (&link, link_given) {
+        runtime()?
+            .block_on(async { remote::Remote::new(link.clone()).await?.check().await })
+            .map_err(|e| io::Error::new(e.kind(), format!("the server of the link does not answer ({e}); nothing has changed")))?;
+    }
     system::install()?;
     state::set_mode(mode)?;
     system::stop(Service::Client)?;
     state::unready();
     system::start(Service::Client)?;
     settled(Service::Client)?;
+    state::set_wanted(state::Wanted { client: Some(mode), ..state::wanted() })?;
     match link {
         Some(link) => println!("● on: everything goes through {}", link.place()),
         None => println!("● dpi: everything goes past the filter, over this computer's own connection"),
@@ -156,7 +167,31 @@ fn turn_off() -> io::Result<()> {
     system::stop(Service::Server)?;
     // Whatever a client that did not end well left behind.
     system::cleanup();
+    state::set_wanted(state::Wanted::default())?;
     println!("○ off");
+    Ok(())
+}
+
+fn server_off() -> io::Result<()> {
+    privileged()?;
+    system::stop(Service::Server)?;
+    state::set_wanted(state::Wanted { server: false, ..state::wanted() })?;
+    println!("○ server off");
+    Ok(())
+}
+
+/// When the computer starts: the network is given back from a tunnel that did not end well, and what the person left
+/// on comes on again.
+fn start_up() -> io::Result<()> {
+    system::cleanup();
+    let wanted = state::wanted();
+    if let Some(mode) = wanted.client {
+        state::set_mode(mode)?;
+        system::start_soon(Service::Client)?;
+    }
+    if wanted.server {
+        system::start_soon(Service::Server)?;
+    }
     Ok(())
 }
 
@@ -226,6 +261,7 @@ fn make_server(address: Option<&str>) -> io::Result<()> {
     system::open_port(settings.port)?;
     system::start(Service::Server)?;
     settled(Service::Server)?;
+    state::set_wanted(state::Wanted { server: true, ..state::wanted() })?;
     println!("● server on port {}\n\nThe link, for `tunnel on` on the computers that use this server:\n\n  {}\n", settings.port, settings.link());
     if let Some(local) = net::local_address()
         && private(local) {
@@ -273,6 +309,7 @@ fn main() -> ExitCode {
         ["on", link] => turn_on(Mode::On, Some(link)),
         ["off"] => turn_off(),
         ["server"] => make_server(None),
+        ["server", "off"] => server_off(),
         ["server", address] => make_server(Some(address)),
         ["report"] => report(),
         ["remove"] => remove(),
@@ -282,6 +319,8 @@ fn main() -> ExitCode {
             system::cleanup();
             Ok(())
         }
+        ["run", "start-up"] => start_up(),
+        ["update"] => update::run(),
         ["version" | "--version"] => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())

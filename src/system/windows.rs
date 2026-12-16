@@ -50,10 +50,6 @@ fn run(program: &str, args: &[&str]) -> io::Result<()> {
 /// The task that gives the network back when the computer starts.
 const AT_START: &str = "tunnel-cleanup";
 
-fn succeeds(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
-}
-
 fn powershell(script: &str) -> io::Result<()> {
     run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
 }
@@ -97,7 +93,16 @@ pub struct Network;
 
 impl Network {
     pub fn take() -> io::Result<Network> {
-        let index = way_out()?;
+        // When the computer has just started there may be no way out yet: it is looked for a minute and a half.
+        let mut tries = 0;
+        let index = loop {
+            match way_out() {
+                Ok(index) => break index,
+                Err(e) if tries >= 45 => return Err(e),
+                Err(_) => tries += 1,
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        };
         crate::net::set_way_out(index);
         crate::state::set_way_out(index)?;
         let network = Network;
@@ -275,10 +280,14 @@ pub fn install() -> io::Result<()> {
         powershell(&path_script(true))?;
     }
     // When the computer starts, the network is given back from a tunnel that did not end well (the power went, a
-    // shutdown cut short): the DNS policy outlives the interface. It starts no tunnel.
-    if !succeeds("schtasks", &["/query", "/tn", AT_START]) {
-        let command = format!("\"{}\" run cleanup", target.display());
-        run("schtasks", &["/create", "/tn", AT_START, "/sc", "onstart", "/ru", "SYSTEM", "/rl", "HIGHEST", "/tr", &command, "/f"])?;
+    // shutdown cut short: the DNS policy outlives the interface), and what the person left on comes on again.
+    let command = format!("\"{}\" run start-up", target.display());
+    run("schtasks", &["/create", "/tn", AT_START, "/sc", "onstart", "/ru", "SYSTEM", "/rl", "HIGHEST", "/tr", &command, "/f"])?;
+    // Programs that an update put aside, now that nothing runs them.
+    for entry in fs::read_dir(program_folder())?.flatten() {
+        if entry.file_name().to_string_lossy().starts_with("tunnel.old-") {
+            let _ = fs::remove_file(entry.path());
+        }
     }
     let manager = manager(ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE)?;
     for (service, role, shown) in [(Service::Client, "client", "tunnel client"), (Service::Server, "server", "tunnel server")] {
@@ -352,6 +361,26 @@ pub fn start(service: Service) -> io::Result<()> {
     stop(service)?;
     let handle = open(service, ServiceAccess::START | ServiceAccess::QUERY_STATUS)?;
     handle.start::<&str>(&[]).map_err(failed(format!("starting the service {}", service.name())))
+}
+
+/// Starts a service; Windows does not wait for it either.
+pub fn start_soon(service: Service) -> io::Result<()> {
+    start(service)
+}
+
+/// Puts a new program in the place of the installed one. A program that runs cannot be overwritten but can be moved:
+/// the installed one is moved aside, deleted at the next start of the computer (or at the next install).
+pub fn replace_program(program: &[u8]) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
+    let installed = binary();
+    let aside = program_folder().join(format!("tunnel.old-{}.exe", std::process::id()));
+    if installed.exists() {
+        fs::rename(&installed, &aside)?;
+        let wide: Vec<u16> = aside.as_os_str().encode_wide().chain([0]).collect();
+        unsafe { MoveFileExW(wide.as_ptr(), std::ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
+    }
+    fs::write(&installed, program)
 }
 
 pub fn stop(service: Service) -> io::Result<()> {

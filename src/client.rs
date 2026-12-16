@@ -43,9 +43,22 @@ pub async fn run(mode: Mode, stop: impl Future<Output = ()>) -> io::Result<()> {
         Mode::Dpi => Way::Direct(Doh::default()),
         Mode::On => {
             let link = state::link().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no link saved"))?;
-            let remote = Remote::new(link).await?;
-            remote.check().await.map_err(|e| io::Error::new(e.kind(), format!("the server: {e}")))?;
-            Way::Server(remote)
+            // When the computer has just started the network may not be there yet: the server is tried for a minute
+            // and a half before giving up.
+            let mut tries = 0;
+            loop {
+                let reached = async {
+                    let remote = Remote::new(link.clone()).await?;
+                    remote.check().await?;
+                    Ok::<_, io::Error>(remote)
+                };
+                match reached.await {
+                    Ok(remote) => break Way::Server(remote),
+                    Err(e) if tries >= 30 => return Err(io::Error::new(e.kind(), format!("the server: {e}"))),
+                    Err(_) => tries += 1,
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
         }
     };
     let client = Arc::new(Client { way, cache: dns::Cache::default() });

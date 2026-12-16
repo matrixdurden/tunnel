@@ -94,6 +94,36 @@ pub fn way_out() -> Option<u32> {
     fs::read_to_string(file("way-out")).ok()?.trim().parse().ok()
 }
 
+/// What the person left on, which the computer comes back to when it starts: the client's mode (or none) and the
+/// server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Wanted {
+    pub client: Option<Mode>,
+    pub server: bool,
+}
+
+pub fn wanted() -> Wanted {
+    let text = fs::read_to_string(file("wanted")).unwrap_or_default();
+    let value = |name: &str| text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == name).map(|(_, v)| v.trim().to_string());
+    Wanted {
+        client: match value("client").as_deref() {
+            Some("dpi") => Some(Mode::Dpi),
+            Some("on") => Some(Mode::On),
+            _ => None,
+        },
+        server: value("server").as_deref() == Some("on"),
+    }
+}
+
+pub fn set_wanted(wanted: Wanted) -> io::Result<()> {
+    let client = match wanted.client {
+        Some(Mode::Dpi) => "dpi",
+        Some(Mode::On) => "on",
+        None => "off",
+    };
+    write("wanted", format!("client = {client}\nserver = {}\n", if wanted.server { "on" } else { "off" }).as_bytes(), false)
+}
+
 pub fn link() -> Option<Link> {
     Link::parse(&fs::read_to_string(file("link")).ok()?).ok()
 }

@@ -14,9 +14,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: tunnel-linux-x86_64, test: true }
-          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, asset: tunnel-linux-aarch64, test: true }
-          - { os: ubuntu-22.04, target: x86_64-pc-windows-gnu, asset: tunnel-windows-x86_64.exe, test: false }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: tunnel-linux-x86_64, test: true, before: true }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, asset: tunnel-linux-aarch64, test: true, before: false }
+          - { os: ubuntu-22.04, target: x86_64-pc-windows-gnu, asset: tunnel-windows-x86_64.exe, test: false, before: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -42,6 +42,20 @@ jobs:
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
+      # The same program calling itself 0.0.0: the trials update from it to this release. Not released.
+      - name: A build that is older
+        if: matrix.before
+        run: |
+          sed -i 's/^version = "[^"]*"/version = "0.0.0"/' Cargo.toml
+          cargo build --release --target ${{ matrix.target }}
+          built=target/${{ matrix.target }}/release/tunnel
+          if [ -f "$built.exe" ]; then built="$built.exe"; fi
+          mkdir before && cp "$built" before/${{ matrix.asset }}
+      - uses: actions/upload-artifact@v7
+        if: matrix.before
+        with:
+          name: before-${{ matrix.asset }}
+          path: before/${{ matrix.asset }}
 
   release:
     needs: build
@@ -50,6 +64,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: tunnel-*
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum tunnel-* > checksums.txt && cat checksums.txt
@@ -65,6 +80,20 @@ jobs:
     steps:
       - name: Install as a person would
         run: curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/install.sh" | sh
+      - uses: actions/download-artifact@v8
+        with:
+          name: before-tunnel-linux-x86_64
+          path: before
+      - name: An update to this release
+        run: |
+          sudo install -m 755 before/tunnel-linux-x86_64 /usr/local/bin/tunnel
+          echo "before: $(tunnel version)"
+          sudo tunnel dpi
+          sudo tunnel update | tee /tmp/updated
+          grep -q '→' /tmp/updated
+          test "v$(tunnel version)" = "$GITHUB_REF_NAME"
+          systemctl is-active tunnel-client
+          sudo tunnel update | grep -q 'is the latest'
       - name: dpi, a site through it, off, remove
         run: |
           tunnel version
@@ -74,7 +103,14 @@ jobs:
           curl -fsS -o /dev/null -w "example.com %{http_code}\n" https://example.com
           getent hosts example.com
           sudo tunnel report && grep -A3 'checks now' tunnel-report.txt
+          # What was on comes back when the computer starts: the client stopped as at a shutdown, the start-up step.
+          sudo systemctl stop tunnel-client
+          sudo tunnel run start-up
+          sleep 5
+          systemctl is-active tunnel-client
+          tunnel status | grep -q dpi
           sudo tunnel off
+          grep -q 'client = off' /etc/tunnel/wanted
           sudo tunnel remove
           if [ -e /usr/local/bin/tunnel ]; then echo "tunnel is still installed"; exit 1; fi
           if [ -e /etc/systemd/system/tunnel-cleanup.service ]; then echo "the start-up cleanup is still there"; exit 1; fi
@@ -88,6 +124,23 @@ jobs:
       - name: Install as a person would
         shell: powershell
         run: irm "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_REF_NAME/install.ps1" | iex
+      - uses: actions/download-artifact@v8
+        with:
+          name: before-tunnel-windows-x86_64.exe
+          path: before
+      - name: An update to this release
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $env:Path
+          Copy-Item before\tunnel-windows-x86_64.exe "$env:ProgramFiles\tunnel\tunnel.exe" -Force
+          "before: $(tunnel version)"
+          tunnel dpi; if ($LASTEXITCODE) { throw 'dpi' }
+          $updated = (tunnel update) -join "`n"; $updated
+          if ($updated -notmatch '→') { throw 'no update' }
+          if ("v$(tunnel version)" -ne $env:GITHUB_REF_NAME) { throw 'not the new version' }
+          if ((Get-Service tunnel-client).Status -ne 'Running') { throw 'the client did not start again' }
+          if (((tunnel update) -join ' ') -notmatch 'is the latest') { throw 'not the latest' }
       - name: dpi, a site through it, off, remove
         shell: powershell
         run: |
@@ -105,6 +158,11 @@ jobs:
           $answer = "$env:TEMP\answer.txt"; Set-Content $answer ''
           tunnel --answer-to $answer version
           if ((Get-Content $answer -Raw).Trim() -ne (tunnel version)) { throw 'the elevated answer' }
+          # What was on comes back when the computer starts: the client stopped as at a shutdown, the start-up step.
+          Stop-Service tunnel-client
+          tunnel run start-up; Start-Sleep 8
+          if ((Get-Service tunnel-client).Status -ne 'Running') { throw 'start-up did not bring the client back' }
+          if (((tunnel status) -join ' ') -notmatch 'dpi') { throw 'not dpi after start-up' }
           tunnel off; if ($LASTEXITCODE) { throw 'off' }
           tunnel remove; if ($LASTEXITCODE) { throw 'remove' }
           if (Test-Path "$env:ProgramFiles\tunnel") { throw 'the program folder is still there' }
