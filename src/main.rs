@@ -248,8 +248,20 @@ fn remove() -> io::Result<()> {
     Ok(())
 }
 
+/// An elevated run of a command started without the rights (Windows) sends its answer to the first run.
+#[cfg(windows)]
+fn answering(mut args: Vec<String>) -> Vec<String> {
+    if args.first().map(String::as_str) == Some(system::ANSWER_TO) && args.len() >= 2 {
+        system::answer_to(std::path::Path::new(&args[1]));
+        args.drain(..2);
+    }
+    args
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    let args = answering(args);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match words.as_slice() {
         [] => status(),

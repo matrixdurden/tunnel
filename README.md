@@ -15,13 +15,13 @@ Linux:
 curl -fsSL https://raw.githubusercontent.com/matrixdurden/tunnel/main/install.sh | sh
 ```
 
-Windows, in a PowerShell opened as administrator:
+Windows, in PowerShell:
 
 ```
 irm https://raw.githubusercontent.com/matrixdurden/tunnel/main/install.ps1 | iex
 ```
 
-Each installs the latest release, checked against its checksum (`/usr/local/bin/tunnel`, or `C:\Program Files\tunnel`
+Each asks for administrator permission by itself and installs the latest release, checked against its checksum (`/usr/local/bin/tunnel`, or `C:\Program Files\tunnel`
 on the PATH). Run again, it updates. `tunnel remove` takes everything away.
 
 ## Commands
@@ -37,8 +37,8 @@ tunnel remove             removes tunnel and everything it added
 tunnel version            which tunnel this is
 ```
 
-Every command but `tunnel` and `tunnel version` needs administrator rights: on Linux it asks sudo by itself, on Windows
-it runs in a terminal opened as administrator. The first such command installs the program and its two services, if
+Every command but `tunnel` and `tunnel version` needs administrator rights and asks for them by itself: sudo on Linux,
+Windows' own prompt on Windows. The first such command installs the program and its two services, if
 the install command did not; `tunnel remove` takes them away. The tunnel never starts with the
 computer: it is on only after `tunnel dpi` or `tunnel on`, until `tunnel off`.
 
@@ -87,9 +87,10 @@ reaches the server itself (`127.0.0.1`).
 ## When something does not work
 
 Each service keeps a log (`/var/log/tunnel/`, or `C:\ProgramData\tunnel\logs\`), kept between starts, at most two
-megabytes. `tunnel report` writes one file to send: the program and the system, what is on, checks made now over the
-computer's own connection (DNS over HTTPS; a blocked site and a state site, each opened whole and cut; the link's
-server), the routes and DNS settings, and the last log lines. It holds no key, token or password.
+megabytes. `tunnel report` writes one file to send, `tunnel-report.txt`, in the folder it runs in (on the desktop when
+that is a system folder): the program and the system, what is on, checks made now over the computer's own connection
+(DNS over HTTPS; a blocked site and a state site, each opened whole and cut; the link's server), the routes and DNS
+settings, and the last log lines. It holds no key, token or password.
 
 ## What it does not do
 

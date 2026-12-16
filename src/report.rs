@@ -42,7 +42,7 @@ pub fn write() -> io::Result<PathBuf> {
     for service in [Service::Client, Service::Server] {
         let _ = writeln!(out, "\n== log of {} (last lines)\n{}", service.name(), log::tail(&system::log_path(service), 200));
     }
-    let path = std::env::current_dir().map(|d| d.join(FILE)).unwrap_or_else(|_| system::folder().join(FILE));
+    let path = std::env::current_dir().map(|d| system::report_folder(d).join(FILE)).unwrap_or_else(|_| system::folder().join(FILE));
     let path = match std::fs::write(&path, &out) {
         Ok(()) => path,
         Err(_) => {

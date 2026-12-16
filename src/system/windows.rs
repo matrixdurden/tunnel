@@ -131,8 +131,100 @@ pub fn admin() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
 }
 
+/// Runs this same command again as administrator, asking with Windows' own prompt, and shows what it writes here;
+/// exits with its exit code. Returns only if that cannot be done.
 pub fn elevate() -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, "run it in a terminal opened as administrator")
+    match run_as_administrator() {
+        Ok(code) => std::process::exit(code),
+        Err(e) => e,
+    }
+}
+
+/// The option an elevated run writes its answer to a file with: it has its own hidden console, not this one.
+pub const ANSWER_TO: &str = "--answer-to";
+
+fn run_as_administrator() -> io::Result<i32> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let wide = |s: &std::ffi::OsStr| -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        s.encode_wide().chain([0]).collect()
+    };
+    let answer = std::env::temp_dir().join(format!("tunnel-answer-{}.txt", std::process::id()));
+    fs::write(&answer, b"")?;
+    let quote = |s: &str| format!("\"{}\"", s.replace('"', "\\\""));
+    let mut parameters = vec![ANSWER_TO.to_string(), quote(&answer.display().to_string())];
+    parameters.extend(std::env::args().skip(1).map(|a| quote(&a)));
+    let (exe, here) = (std::env::current_exe()?, std::env::current_dir()?);
+    let (verb, file, parameters, directory) = (wide("runas".as_ref()), wide(exe.as_os_str()), wide(parameters.join(" ").as_ref()), wide(here.as_os_str()));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters.as_ptr(),
+        lpDirectory: directory.as_ptr(),
+        nShow: 0, // hidden: what it writes comes here
+        ..Default::default()
+    };
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let e = io::Error::last_os_error();
+        let _ = fs::remove_file(&answer);
+        return Err(if e.raw_os_error() == Some(ERROR_CANCELLED as i32) {
+            io::Error::new(io::ErrorKind::PermissionDenied, "it needs administrator permission, which was not given; nothing has changed")
+        } else {
+            e
+        });
+    }
+    // What the elevated run writes, shown here as it comes.
+    let mut file = fs::File::open(&answer)?;
+    let mut shown = 0u64;
+    let mut show = |file: &mut fs::File| {
+        let mut new = Vec::new();
+        if file.seek(SeekFrom::Start(shown)).is_ok() && file.read_to_end(&mut new).is_ok() {
+            shown += new.len() as u64;
+            let _ = io::stdout().write_all(&new);
+            let _ = io::stdout().flush();
+        }
+    };
+    while unsafe { WaitForSingleObject(info.hProcess, 100) } != 0 {
+        show(&mut file);
+    }
+    show(&mut file);
+    let mut code = 1u32;
+    unsafe {
+        GetExitCodeProcess(info.hProcess, &mut code);
+        CloseHandle(info.hProcess);
+    }
+    drop(file);
+    let _ = fs::remove_file(&answer);
+    Ok(code as i32)
+}
+
+/// In the elevated run: what it writes goes to the file the first run shows.
+pub fn answer_to(path: &std::path::Path) {
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+    let Ok(file) = fs::OpenOptions::new().append(true).open(path) else { return };
+    let Ok(second) = file.try_clone() else { return };
+    unsafe {
+        SetStdHandle(STD_OUTPUT_HANDLE, file.into_raw_handle() as _);
+        SetStdHandle(STD_ERROR_HANDLE, second.into_raw_handle() as _);
+    }
+}
+
+/// Where a report goes when the command runs in a system folder (an administrator's terminal opens in System32): the
+/// person's desktop.
+pub fn report_folder(here: PathBuf) -> PathBuf {
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into());
+    if !here.to_string_lossy().to_lowercase().starts_with(&system.to_string_lossy().to_lowercase()) {
+        return here;
+    }
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or(here);
+    let desktop = home.join("Desktop");
+    if desktop.is_dir() { desktop } else { home }
 }
 
 /// A service manager's error with what was being done and Windows' own reason.

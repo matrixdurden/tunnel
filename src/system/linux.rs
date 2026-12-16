@@ -143,6 +143,15 @@ fn unit_path(service: Service) -> PathBuf {
     PathBuf::from(format!("/etc/systemd/system/{}.service", service.name()))
 }
 
+/// Where a report goes when the command runs in the root folder: the person's home.
+pub fn report_folder(here: PathBuf) -> PathBuf {
+    if here != Path::new("/") {
+        return here;
+    }
+    let home = std::env::var("SUDO_USER").ok().map(|user| PathBuf::from("/home").join(user)).filter(|h| h.is_dir());
+    home.or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or(here)
+}
+
 /// A command's own connections carry the mark already (it runs as root): nothing to do.
 pub fn own_connections_outside() {}
 

@@ -95,7 +95,13 @@ jobs:
           tunnel dpi; if ($LASTEXITCODE) { throw 'dpi' }
           tunnel
           curl.exe -fsS -o NUL -w "example.com %{http_code}`n" https://example.com; if ($LASTEXITCODE) { throw 'example.com' }
-          tunnel report; Select-String 'checks now' -Context 0,3 tunnel-report.txt
+          # Run where an administrator's terminal opens, the report goes to the desktop.
+          Push-Location "$env:SystemRoot\System32"; tunnel report; Pop-Location
+          Select-String 'checks now' -Context 0,3 "$env:USERPROFILE\Desktop\tunnel-report.txt"
+          # An elevated run sends what it writes to the file the first run shows.
+          $answer = "$env:TEMP\answer.txt"; Set-Content $answer ''
+          tunnel --answer-to $answer version
+          if ((Get-Content $answer -Raw).Trim() -ne (tunnel version)) { throw 'the elevated answer' }
           tunnel off; if ($LASTEXITCODE) { throw 'off' }
           tunnel remove; if ($LASTEXITCODE) { throw 'remove' }
           if (Test-Path "$env:ProgramFiles\tunnel") { throw 'the program folder is still there' }

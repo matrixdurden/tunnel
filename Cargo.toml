@@ -1,6 +1,6 @@
 [package]
 name = "tunnel"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "A computer's traffic past network blocks: past DPI filters without a server, or through a server of one's own"
 license = "MIT"
@@ -27,7 +27,7 @@ libc = "0.2.191"
 
 [target."cfg(windows)".dependencies]
 windows-service = "0.8.1"
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_UI_Shell"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell"] }
 
 [profile.release]
 lto = "thin"
