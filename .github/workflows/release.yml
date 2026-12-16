@@ -1,0 +1,103 @@
+# A version tag (v0.1.0) makes a release: the program for Linux and Windows, built and tested here, with their
+# checksums; then the install commands are tried as a person would, on Linux and on Windows.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: tunnel-linux-x86_64, test: true }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, asset: tunnel-linux-aarch64, test: true }
+          - { os: ubuntu-22.04, target: x86_64-pc-windows-gnu, asset: tunnel-windows-x86_64.exe, test: false }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --target ${{ matrix.target }}
+          rustup default stable
+      - name: The Windows linker
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Check
+        run: cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
+      - name: Test
+        if: matrix.test
+        run: cargo test --locked --release
+      - name: Build
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }}
+          built=target/${{ matrix.target }}/release/tunnel
+          if [ -f "$built.exe" ]; then built="$built.exe"; fi
+          cp "$built" ${{ matrix.asset }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum tunnel-* > checksums.txt && cat checksums.txt
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Install: see the README."
+
+  try-linux:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install as a person would
+        run: curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/install.sh" | sh
+      - name: dpi, a site through it, off, remove
+        run: |
+          tunnel version
+          sudo tunnel dpi
+          tunnel
+          curl -fsS -o /dev/null -w "example.com %{http_code}\n" https://example.com
+          getent hosts example.com
+          sudo tunnel report && grep -A3 'checks now' tunnel-report.txt
+          sudo tunnel off
+          sudo tunnel remove
+          if command -v tunnel; then echo "tunnel is still installed"; exit 1; fi
+          curl -fsS -o /dev/null -w "after removal %{http_code}\n" https://example.com
+
+  try-windows:
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install as a person would
+        shell: powershell
+        run: irm "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_REF_NAME/install.ps1" | iex
+      - name: dpi, a site through it, off, remove
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $env:Path
+          tunnel version
+          tunnel dpi; if ($LASTEXITCODE) { throw 'dpi' }
+          tunnel
+          curl.exe -fsS -o NUL -w "example.com %{http_code}`n" https://example.com; if ($LASTEXITCODE) { throw 'example.com' }
+          tunnel report; Select-String 'checks now' -Context 0,3 tunnel-report.txt
+          tunnel off; if ($LASTEXITCODE) { throw 'off' }
+          tunnel remove; if ($LASTEXITCODE) { throw 'remove' }
+          if (Test-Path "$env:ProgramFiles\tunnel") { throw 'the program folder is still there' }
+          if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -like "*$env:ProgramFiles\tunnel*") { throw 'the PATH entry is still there' }
+          curl.exe -fsS -o NUL -w "after removal %{http_code}`n" https://example.com

@@ -1,0 +1,146 @@
+//! What the tunnel keeps on disk, in its own folder (`system::folder`): the mode, the link, and the server's settings,
+//! key and certificate. Each is a small file of its own; settings are `name = value` lines.
+
+use crate::link::Link;
+use crate::system;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+/// How the client sends the computer's traffic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Over the computer's own connection, past the filter.
+    Dpi,
+    /// Through the server of the saved link.
+    On,
+}
+
+fn file(name: &str) -> PathBuf {
+    system::folder().join(name)
+}
+
+/// Writes a file of the folder; a private one (keys, tokens) only the administrator reads.
+fn write(name: &str, bytes: &[u8], private: bool) -> io::Result<()> {
+    fs::create_dir_all(system::folder())?;
+    let path = file(name);
+    fs::write(&path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(if private { 0o600 } else { 0o644 }))?;
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    Ok(())
+}
+
+fn write_private(name: &str, bytes: &[u8]) -> io::Result<()> {
+    write(name, bytes, true)
+}
+
+pub fn mode() -> Option<Mode> {
+    match fs::read_to_string(file("mode")).ok()?.trim() {
+        "dpi" => Some(Mode::Dpi),
+        "on" => Some(Mode::On),
+        _ => None,
+    }
+}
+
+pub fn set_mode(mode: Mode) -> io::Result<()> {
+    write("mode", if mode == Mode::Dpi { b"dpi\n" } else { b"on\n" }, false)
+}
+
+/// The client's mark that the computer's traffic is in the tunnel: there while it is, gone when it stops.
+pub struct Ready;
+
+impl Ready {
+    pub fn mark() -> io::Result<Ready> {
+        write("client.ready", b"", false)?;
+        Ok(Ready)
+    }
+}
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(file("client.ready"));
+    }
+}
+
+pub fn ready() -> bool {
+    file("client.ready").exists()
+}
+
+/// Takes away a mark a client that did not end well left.
+pub fn unready() {
+    let _ = fs::remove_file(file("client.ready"));
+}
+
+/// The interface the client's own connections leave by (Windows), for the commands that connect while it runs.
+#[cfg(windows)]
+pub fn set_way_out(index: u32) -> io::Result<()> {
+    write("way-out", index.to_string().as_bytes(), false)
+}
+
+#[cfg(windows)]
+pub fn way_out() -> Option<u32> {
+    fs::read_to_string(file("way-out")).ok()?.trim().parse().ok()
+}
+
+pub fn link() -> Option<Link> {
+    Link::parse(&fs::read_to_string(file("link")).ok()?).ok()
+}
+
+pub fn set_link(link: &Link) -> io::Result<()> {
+    write_private("link", format!("{link}\n").as_bytes())
+}
+
+pub struct ServerSettings {
+    pub port: u16,
+    /// The address clients dial, as the link writes it.
+    pub address: String,
+    pub token: String,
+    /// The site the client says it visits.
+    pub sni: String,
+    pub certificate: Vec<u8>,
+    pub key: Vec<u8>,
+}
+
+/// The site a client says it visits, unless the server's settings name another.
+pub const SNI: &str = "www.microsoft.com";
+
+impl ServerSettings {
+    pub fn load() -> Option<ServerSettings> {
+        let text = fs::read_to_string(file("server.conf")).ok()?;
+        let value = |name: &str| text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == name).map(|(_, v)| v.trim().to_string());
+        Some(ServerSettings {
+            port: value("port")?.parse().ok()?,
+            address: value("address")?,
+            token: value("token")?,
+            sni: value("sni").unwrap_or_else(|| SNI.to_string()),
+            certificate: fs::read(file("server.crt")).ok()?,
+            key: fs::read(file("server.key")).ok()?,
+        })
+    }
+
+    /// New settings: a new key, certificate and token.
+    pub fn new(address: String, port: u16) -> Result<ServerSettings, String> {
+        let (certificate, key) = crate::tls::new_certificate()?;
+        let mut token = [0u8; 24];
+        aws_lc_rs::rand::fill(&mut token).map_err(|_| "no randomness".to_string())?;
+        Ok(ServerSettings { port, address, token: URL_SAFE_NO_PAD.encode(token), sni: SNI.to_string(), certificate, key })
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        write_private("server.key", &self.key)?;
+        write_private("server.crt", &self.certificate)?;
+        let text = format!("port = {}\naddress = {}\ntoken = {}\nsni = {}\n", self.port, self.address, self.token, self.sni);
+        write_private("server.conf", text.as_bytes())
+    }
+
+    pub fn link(&self) -> Link {
+        Link { token: self.token.clone(), host: self.address.clone(), port: self.port, pin: crate::tls::pin(&self.certificate), sni: self.sni.clone() }
+    }
+}

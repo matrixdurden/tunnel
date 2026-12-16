@@ -1,0 +1,36 @@
+[package]
+name = "tunnel"
+version = "0.1.0"
+edition = "2024"
+description = "A computer's traffic past network blocks: past DPI filters without a server, or through a server of one's own"
+license = "MIT"
+repository = "https://github.com/matrixdurden/tunnel"
+publish = false
+
+[dependencies]
+aws-lc-rs = "1.20.0"
+base64 = "0.23.1"
+bytes = "1.12.2"
+h2 = "0.4.21"
+http = "1.6.0"
+ipstack = "1.1.1"
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "logging", "tls12"] }
+socket2 = "0.6.7"
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
+tun = { version = "0.8.17", features = ["async"] }
+webpki-roots = "1.0.12"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
+
+[target."cfg(windows)".dependencies]
+windows-service = "0.8.1"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_UI_Shell"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# Function names stay, so that the address of a crash in Windows' error report can be read (`nm`).
+strip = "debuginfo"

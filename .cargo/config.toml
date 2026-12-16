@@ -1,0 +1,4 @@
+# aws-lc without its CPU jitter entropy: on some virtual machines its health test fails and aws-lc then stops the
+# whole program. Randomness comes from the operating system alone.
+[env]
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
