@@ -100,7 +100,8 @@ reaches the server itself (`127.0.0.1`).
 - **The interface.** The client makes a network interface (`tunnel`: TUN on Linux, Wintun on Windows) and routes all
   IPv4 traffic into it. A TCP/IP stack in the program turns the packets back into the computer's connections and UDP
   flows. The program's own connections leave by the real network: on Linux they carry a mark the routing rules send
-  past the tunnel, on Windows they are bound to the interface used before. The local network never enters the tunnel.
+  past the tunnel, on Windows they are bound to the interface of the computer's default route, looked for anew when
+  the computer moves to another network. The local network never enters the tunnel.
 - **DNS.** Every DNS question, to whatever resolver it was sent, is answered by the tunnel over HTTPS (Cloudflare,
   Google, Quad9, the first the network lets through), or by the server's resolver in `on` mode. IPv6 addresses are not
   given: sites open over IPv4, inside the tunnel.

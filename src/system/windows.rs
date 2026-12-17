@@ -1,5 +1,5 @@
 //! Windows: a Wintun interface, two half routes that send everything into it, the program's own sockets bound to the
-//! interface the computer used before (`net::set_way_out`), a name resolution policy (NRPT) that sends every DNS
+//! interface of the default route (`net::set_way_out`), a name resolution policy (NRPT) that sends every DNS
 //! question to the tunnel, Windows services, and a Windows Firewall rule.
 
 use super::{ADDRESS, CLIENT, DNS, MTU, NAME, NETMASK, SERVER, Service};
@@ -66,16 +66,54 @@ pub fn tunnel_device() -> io::Result<tun::AsyncDevice> {
     tun::create_as_async(&config).map_err(|e| io::Error::other(format!("the tunnel's interface: {e}")))
 }
 
-/// The interface Windows sends internet traffic by, before the tunnel's routes exist.
+/// The interface Windows sends internet traffic by: the one of its best default route. The tunnel's own routes are
+/// two halves, never a default route, so the answer is the same while the tunnel is on as before it.
 fn way_out() -> io::Result<u32> {
-    use windows_sys::Win32::NetworkManagement::IpHelper::GetBestInterfaceEx;
-    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR, SOCKADDR_IN};
-    let mut to: SOCKADDR_IN = unsafe { std::mem::zeroed() };
-    to.sin_family = AF_INET;
-    to.sin_addr.S_un.S_addr = u32::from_ne_bytes([1, 1, 1, 1]);
-    let mut index = 0u32;
-    let done = unsafe { GetBestInterfaceEx(&to as *const SOCKADDR_IN as *const SOCKADDR, &mut index) };
-    if done == 0 { Ok(index) } else { Err(io::Error::from_raw_os_error(done as i32)) }
+    use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIpForwardTable2, GetIpInterfaceEntry, MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW};
+    use windows_sys::Win32::Networking::WinSock::AF_INET;
+    let mut table: *mut MIB_IPFORWARD_TABLE2 = std::ptr::null_mut();
+    let done = unsafe { GetIpForwardTable2(AF_INET, &mut table) };
+    if done != 0 {
+        return Err(io::Error::from_raw_os_error(done as i32));
+    }
+    let rows = unsafe { std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize) };
+    // A route's cost is its own metric and its interface's, as Windows counts it.
+    let mut best: Option<(u32, u32)> = None;
+    for row in rows {
+        let default = row.DestinationPrefix.PrefixLength == 0 && unsafe { row.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr } == 0;
+        if !default {
+            continue;
+        }
+        let mut interface = MIB_IPINTERFACE_ROW { Family: AF_INET, InterfaceLuid: row.InterfaceLuid, ..Default::default() };
+        if unsafe { GetIpInterfaceEntry(&mut interface) } != 0 || interface.Connected == 0 {
+            continue;
+        }
+        let cost = row.Metric.saturating_add(interface.Metric);
+        if best.is_none_or(|(least, _)| cost < least) {
+            best = Some((cost, row.InterfaceIndex));
+        }
+    }
+    unsafe { FreeMibTable(table as *const _) };
+    best.map(|(_, index)| index).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no network has a way to the internet"))
+}
+
+/// Whether a connection of the program's own that found no way to its network can be tried again: the computer may
+/// have moved to another network (Wi-Fi again, a cable, after sleep) since the way out was chosen (`used`). The way
+/// out is looked for anew; a connection that failed by another way out than today's is tried again too.
+pub fn moved(used: u32, e: &io::Error) -> bool {
+    use windows_sys::Win32::Networking::WinSock::{WSAEHOSTUNREACH, WSAENETUNREACH};
+    if !matches!(e.raw_os_error(), Some(WSAENETUNREACH | WSAEHOSTUNREACH)) {
+        return false;
+    }
+    if crate::net::way_out() == used
+        && let Ok(index) = way_out()
+        && index != used
+    {
+        crate::net::set_way_out(index);
+        let _ = crate::state::set_way_out(index);
+        crate::say(&format!("the network changed: out by interface {index} now"));
+    }
+    crate::net::way_out() != used
 }
 
 /// The script that gives the network back: the routes and the DNS policy of the tunnel, whichever are there. Each

@@ -2,8 +2,8 @@
 //!
 //! While the tunnel is on, the computer's traffic goes into it; the connections this program makes to carry that
 //! traffic must not. On Linux each socket carries the tunnel's mark, which the routing rules send past the tunnel
-//! (`system::linux`); on Windows each socket is bound to the network interface the computer used before the tunnel
-//! (`set_way_out`).
+//! (`system::linux`); on Windows each socket is bound to the network interface of the computer's default route
+//! (`set_way_out`), looked for anew when the network changes (`system::moved`).
 
 use socket2::SockRef;
 use std::io;
@@ -18,10 +18,22 @@ pub const MARK: u32 = 0x7475;
 #[cfg(windows)]
 static WAY_OUT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// The interface the program's own sockets leave by (Windows): the one the computer used before the tunnel.
+/// The interface the program's own sockets leave by (Windows): the one of the computer's default route.
 #[cfg(windows)]
 pub fn set_way_out(index: u32) {
     WAY_OUT.store(index, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The interface the program's own sockets leave by now: 0 for none, as on Linux.
+pub fn way_out() -> u32 {
+    #[cfg(windows)]
+    {
+        WAY_OUT.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
 }
 
 fn leave_outside(socket: SockRef<'_>, v6: bool) -> io::Result<()> {
@@ -38,7 +50,7 @@ fn leave_outside(socket: SockRef<'_>, v6: bool) -> io::Result<()> {
     {
         use std::os::windows::io::AsRawSocket;
         use windows_sys::Win32::Networking::WinSock::{IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, setsockopt};
-        let index = WAY_OUT.load(std::sync::atomic::Ordering::Relaxed);
+        let index = way_out();
         if index == 0 {
             return Ok(());
         }
@@ -54,8 +66,16 @@ fn leave_outside(socket: SockRef<'_>, v6: bool) -> io::Result<()> {
     }
 }
 
-/// A TCP connection over the real network.
+/// A TCP connection over the real network; tried again once if the network changed under it.
 pub async fn tcp(to: SocketAddr) -> io::Result<TcpStream> {
+    let used = way_out();
+    match tcp_once(to).await {
+        Err(e) if crate::system::moved(used, &e) => tcp_once(to).await,
+        other => other,
+    }
+}
+
+async fn tcp_once(to: SocketAddr) -> io::Result<TcpStream> {
     let socket = if to.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
     leave_outside(SockRef::from(&socket), to.is_ipv6())?;
     socket.set_nodelay(true)?;
@@ -63,8 +83,16 @@ pub async fn tcp(to: SocketAddr) -> io::Result<TcpStream> {
     Ok(stream)
 }
 
-/// A UDP socket over the real network, sending to one address.
+/// A UDP socket over the real network, sending to one address; made again once if the network changed under it.
 pub async fn udp(to: SocketAddr) -> io::Result<UdpSocket> {
+    let used = way_out();
+    match udp_once(to).await {
+        Err(e) if crate::system::moved(used, &e) => udp_once(to).await,
+        other => other,
+    }
+}
+
+async fn udp_once(to: SocketAddr) -> io::Result<UdpSocket> {
     let any: SocketAddr = if to.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };
     let socket = socket2::Socket::new(socket2::Domain::for_address(to), socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
     leave_outside(SockRef::from(&socket), to.is_ipv6())?;

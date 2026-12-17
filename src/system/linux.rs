@@ -323,6 +323,12 @@ pub fn running(service: Service) -> bool {
 }
 
 /// A service's log (`log`).
+/// Whether a connection of the program's own can be tried again after a change of network: on Linux the mark sends
+/// it out whatever the network, so it never needs to.
+pub fn moved(_used: u32, _e: &io::Error) -> bool {
+    false
+}
+
 pub fn log_path(service: Service) -> PathBuf {
     PathBuf::from(LOGS).join(format!("{}.log", service.name()))
 }
