@@ -50,8 +50,14 @@ fn run(program: &str, args: &[&str]) -> io::Result<()> {
 /// The task that gives the network back when the computer starts.
 const AT_START: &str = "tunnel-cleanup";
 
+/// A script whose output comes as UTF-8: Windows PowerShell otherwise writes to a pipe in the console's code page
+/// (857 on a Turkish Windows), and the names of interfaces and its messages come out broken.
+fn in_utf8(script: &str) -> String {
+    format!("try {{ [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false }} catch {{}}; {script}")
+}
+
 fn powershell(script: &str) -> io::Result<()> {
-    run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
+    run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &in_utf8(script)])
 }
 
 pub fn tunnel_device() -> io::Result<tun::AsyncDevice> {
@@ -473,7 +479,7 @@ fn output(program: &str, args: &[&str]) -> String {
 }
 
 fn powershell_output(script: &str) -> String {
-    output("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
+    output("powershell", &["-NoProfile", "-NonInteractive", "-Command", &in_utf8(script)])
 }
 
 /// The system, for the report: the edition and its version.

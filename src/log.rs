@@ -4,6 +4,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,6 +17,7 @@ struct Log {
 }
 
 static LOG: OnceLock<Mutex<Log>> = OnceLock::new();
+static QUIET: AtomicBool = AtomicBool::new(false);
 
 fn old(path: &Path) -> PathBuf {
     path.with_extension("old.log")
@@ -29,7 +31,9 @@ fn open(path: &Path) -> std::io::Result<File> {
 pub fn say(line: &str) {
     let line = format!("{} {line}\n", now());
     let Some(log) = LOG.get() else {
-        eprint!("{line}");
+        if !QUIET.load(Ordering::Relaxed) {
+            eprint!("{line}");
+        }
         return;
     };
     let mut log = log.lock().unwrap();
@@ -43,6 +47,11 @@ pub fn say(line: &str) {
     if log.file.write_all(line.as_bytes()).is_ok() {
         log.size += line.len() as u64;
     }
+}
+
+/// Outside a service, lines go nowhere from now on: for a command that writes what it finds itself, as the report.
+pub fn quiet() {
+    QUIET.store(true, Ordering::Relaxed);
 }
 
 /// Sends the log to the service's file from now on; a crash writes its reason there too.

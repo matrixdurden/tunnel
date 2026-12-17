@@ -19,6 +19,8 @@ const FILE: &str = "tunnel-report.txt";
 
 /// Writes the report in the current folder (or the tunnel's own, when that one cannot be written) and says where.
 pub fn write() -> io::Result<PathBuf> {
+    // The checks' own retries would print to the terminal; what they find is in the file.
+    log::quiet();
     let mut out = String::new();
     let _ = writeln!(out, "tunnel report, {}\nprogram: tunnel {}\nsystem: {}\n", log::now(), env!("CARGO_PKG_VERSION"), system::describe());
     let _ = writeln!(out, "== what is on");
