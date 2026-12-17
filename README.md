@@ -33,6 +33,7 @@ tunnel on <link>          all traffic through your server; the link is kept, lat
 tunnel off                back to the normal connection (stops the server too)
 tunnel server [address]   makes this computer a server and prints its link
 tunnel server off         stops the server alone
+tunnel server ssh         a way to the server through SSH (Linux); `ssh off` takes it away
 tunnel server share <port>  shares SSH's port with the server (Linux); `share off` undoes it
 tunnel status             what is on, in a line
 tunnel update             installs the latest release, and starts again what was running
@@ -71,12 +72,13 @@ behind a router needs the router to forward TCP 443 to it: the command says so, 
 
 ### Through SSH, when the router lets only SSH in
 
-On Linux, when the computer's OpenSSH lets the person who runs `tunnel server` forward to `127.0.0.1`, the command
-prints a second link, through SSH's port. That link carries a key of its own, which `tunnel server` writes to the
-person's `~/.ssh/authorized_keys2`, beside `authorized_keys` (left untouched), with what it may do: nothing but reach the
-tunnel's server inside the computer (`restrict,port-forwarding,permitopen="127.0.0.1:443",command="/bin/false"`). It
-opens no shell and runs no command. The client logs in with it, opens a channel to the server, and goes through it with
-the same TLS as ever. `tunnel server off` and `tunnel remove` take the key away.
+`tunnel server ssh` (Linux), when the computer's OpenSSH lets the person who runs it forward to `127.0.0.1`, makes a
+second link, through SSH's port; `tunnel server ssh off` takes it away. That link carries a key of its own, which
+`tunnel server ssh` writes to the person's `~/.ssh/authorized_keys2`, beside `authorized_keys` (left untouched), with
+what it may do: nothing but reach the tunnel's server inside the computer
+(`restrict,port-forwarding,permitopen="127.0.0.1:443",command="/bin/false"`). It opens no shell and runs no command.
+The client logs in with it, opens a channel to the server, and goes through it with the same TLS as ever. `tunnel
+server ssh off`, `tunnel server off` and `tunnel remove` take the key away.
 
 To the network in between, this way looks like SSH, not HTTPS: a network that blocks SSH blocks it.
 

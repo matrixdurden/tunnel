@@ -39,6 +39,8 @@ tunnel: this computer's traffic past network blocks
   tunnel server [address] makes this computer a server and prints its link; the address is the one clients
                           dial (found by itself when left out)
   tunnel server off       stops the server alone
+  tunnel server ssh       a way to the server through this computer's SSH, with a key that can do nothing else
+                          (Linux); `ssh off` takes it away
   tunnel server share <ssh port>
                           shares SSH's port with the server, for a router that lets only SSH in: what comes to
                           it from the internet and is not SSH goes to the server (Linux); `share off` undoes it
@@ -175,6 +177,27 @@ fn turn_off() -> io::Result<()> {
     Ok(())
 }
 
+/// Makes a way to the server through this computer's SSH, or takes it away: the links' own key, which may only reach
+/// the server, inside (`system::allow_ssh_key`).
+fn through_ssh(on: bool) -> io::Result<()> {
+    privileged()?;
+    let mut settings = ServerSettings::load().ok_or_else(|| io::Error::other("there is no server here yet: tunnel server"))?;
+    if let Some((_, user)) = settings.ssh.take() {
+        system::disallow_ssh_key(&user);
+    }
+    if on {
+        let (port, user) = system::ssh_door(settings.port).map_err(|why| io::Error::other(format!("no way through SSH: {why}")))?;
+        system::allow_ssh_key(&user, &settings.ssh_key_line())?;
+        settings.ssh = Some((port, user));
+    }
+    settings.save()?;
+    match settings.ssh_link() {
+        Some(link) => println!("● a way through SSH's port {}:\n\n  {link}\n", settings.ssh.as_ref().map(|s| s.0).unwrap_or_default()),
+        None => println!("○ no way through SSH"),
+    }
+    Ok(())
+}
+
 /// Shares SSH's port with the server, for a router that lets only SSH in: what comes to that port from the internet
 /// and begins as TLS is the server's, the rest goes on to SSH.
 fn share(port: Option<u16>) -> io::Result<()> {
@@ -287,10 +310,6 @@ fn make_server(address: Option<&str>) -> io::Result<()> {
         rt.block_on(async { server::listen(settings.port).map(drop) }).map_err(|e| io::Error::new(e.kind(), format!("port {} cannot be used: {e}", settings.port)))?;
     }
     system::install()?;
-    // A way through this computer's SSH, for a router that lets only SSH in: the links' own key, which may only
-    // reach the server, inside.
-    let through_ssh = system::ssh_door(settings.port);
-    settings.ssh = through_ssh.as_ref().ok().cloned();
     settings.save()?;
     if let Some((_, user)) = &settings.ssh {
         system::allow_ssh_key(user, &settings.ssh_key_line())?;
@@ -303,10 +322,8 @@ fn make_server(address: Option<&str>) -> io::Result<()> {
     if let Some(link) = settings.shared_link() {
         println!("Through SSH's port {}, which the server shares:\n\n  {link}\n", settings.share.unwrap_or_default());
     }
-    match (settings.ssh_link(), through_ssh) {
-        (Some(link), Ok((port, _))) => println!("Through SSH, when only SSH's port {port} reaches this computer:\n\n  {link}\n"),
-        (_, Err(why)) => println!("No way through SSH: {why}.\n"),
-        _ => {}
+    if let (Some(link), Some((port, _))) = (settings.ssh_link(), &settings.ssh) {
+        println!("Through SSH, when only SSH's port {port} reaches this computer:\n\n  {link}\n");
     }
     if let Some(local) = net::local_address()
         && private(local) {
@@ -358,6 +375,8 @@ fn main() -> ExitCode {
         ["off"] => turn_off(),
         ["server"] => make_server(None),
         ["server", "off"] => server_off(),
+        ["server", "ssh"] => through_ssh(true),
+        ["server", "ssh", "off"] => through_ssh(false),
         ["server", "share", "off"] => share(None),
         ["server", "share", port] => match port.parse() {
             Ok(port) => share(Some(port)),
