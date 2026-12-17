@@ -8,8 +8,9 @@
 - Kayıttan önce Linux'ta ve Windows'ta (`--target x86_64-pc-windows-gnu`) `cargo clippy --all-targets` uyarı vermez ve
   `cargo test` geçer.
 - Uçtan uca deneme geliştirme makinesinin ağını değiştirmez: istemci ayrı bir ağ alanında (`ip netns`) `tunnel run
-  client` ile koşar, deneme bitince ağ alanı ve geçici yönlendirme silinir. `tunnel dpi` ve `tunnel on` geliştirme
-  makinesinde açılmaz: makinenin bütün trafiği, oturumlar dahil, tünele girer.
+  client` ile koşar, deneme bitince ağ alanı ve geçici yönlendirme silinir. Geliştirme makinesinde `tunnel dpi`
+  sürekli açıktır: uçtan uca deneme önce `tunnel off` ile kapatır, bitince `tunnel dpi` ile yeniden açar (ağ alanındaki
+  istemci aynı kayıt dosyasına yazar). `tunnel on` geliştirme makinesinde açılmaz.
 - DPI'ın aşıldığı engelli bir siteyle ölçülür (bugün `discord.com`): tünelsiz açılmaz, tünelle açılır. DNS'in
   HTTPS'ten geçtiği ayrıca sınanır (`cargo test -- --ignored`): yedek yol olan düz DNS bir hatayı gizleyebilir.
 - Windows geliştirme makinesinde, sanal makinede denenir (QEMU, Microsoft'un Windows Server değerlendirme sürümü, içeriye SSH);
