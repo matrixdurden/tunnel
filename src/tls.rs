@@ -67,9 +67,15 @@ fn roots() -> rustls::RootCertStore {
 
 /// The client of public sites: the resolvers, GitHub for updates, the report's checks.
 pub fn public() -> Arc<ClientConfig> {
-    let roots = roots();
-    let mut config = ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
+    let mut config = ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots()).with_no_client_auth();
     config.alpn_protocols = vec![b"h2".to_vec()];
+    Arc::new(config)
+}
+
+/// The same, offering HTTP/1.1 too: a network that opens HTTPS to look in may speak only that.
+pub fn public_any() -> Arc<ClientConfig> {
+    let mut config = (*public()).clone();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Arc::new(config)
 }
 

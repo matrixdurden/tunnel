@@ -1,6 +1,6 @@
 [package]
 name = "tunnel"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 description = "A computer's traffic past network blocks: past DPI filters without a server, or through a server of one's own"
 license = "MIT"
