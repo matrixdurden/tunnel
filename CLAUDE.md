@@ -18,6 +18,8 @@
 - Bir sorun önce kayıtta ve raporda aranır (`tunnel report`): kayıt çökmenin nedenini de yazar.
 - Servislerin adı `tunnel-client` ve `tunnel-server`'dır: Windows'ta `tunnel` adlı bir Microsoft sürücüsü vardır.
   Program kendisine ait olmayan bir servise, kurala ya da dosyaya dokunmaz.
+- SSH yolu yalnızca `authorized_keys2`'ye kendi adıyla (`tunnel-server`) bir satır yazar; `authorized_keys`'e ve SSH'ın
+  ayarına dokunmaz.
 - `wintun/` wintun.net'in 0.14.1 sürümüdür, değiştirilmez; yalnızca onu API'siyle kullanan programla ve lisans
   dosyasıyla birlikte dağıtılır.
 - Depo GitHub'da herkese açıktır (`matrixdurden/tunnel`): ona kişi adı, makine adı ya da sır girmez. Sürüm

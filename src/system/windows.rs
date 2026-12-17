@@ -130,6 +130,17 @@ pub fn cleanup() {
     let _ = powershell(&giving_back());
 }
 
+/// The way through SSH is made on a Linux server, with OpenSSH.
+pub fn ssh_door(_port: u16) -> Result<(u16, String), String> {
+    Err("a way through SSH is made on Linux".into())
+}
+
+pub fn allow_ssh_key(_user: &str, _line: &str) -> io::Result<()> {
+    Ok(())
+}
+
+pub fn disallow_ssh_key(_user: &str) {}
+
 /// Sends this command's own connections out the way the client's go, while the client runs: past the tunnel.
 pub fn own_connections_outside() {
     if running(Service::Client)

@@ -175,6 +175,9 @@ fn turn_off() -> io::Result<()> {
 fn server_off() -> io::Result<()> {
     privileged()?;
     system::stop(Service::Server)?;
+    if let Some((_, user)) = ServerSettings::load().and_then(|s| s.ssh) {
+        system::disallow_ssh_key(&user);
+    }
     state::set_wanted(state::Wanted { server: false, ..state::wanted() })?;
     println!("○ server off");
     Ok(())
@@ -257,12 +260,24 @@ fn make_server(address: Option<&str>) -> io::Result<()> {
         rt.block_on(async { server::listen(settings.port).map(drop) }).map_err(|e| io::Error::new(e.kind(), format!("port {} cannot be used: {e}", settings.port)))?;
     }
     system::install()?;
+    // A way through this computer's SSH, for a router that lets only SSH in: the links' own key, which may only
+    // reach the server, inside.
+    let through_ssh = system::ssh_door(settings.port);
+    settings.ssh = through_ssh.as_ref().ok().cloned();
     settings.save()?;
+    if let Some((_, user)) = &settings.ssh {
+        system::allow_ssh_key(user, &settings.ssh_key_line())?;
+    }
     system::open_port(settings.port)?;
     system::start(Service::Server)?;
     settled(Service::Server)?;
     state::set_wanted(state::Wanted { server: true, ..state::wanted() })?;
     println!("● server on port {}\n\nThe link, for `tunnel on` on the computers that use this server:\n\n  {}\n", settings.port, settings.link());
+    match (settings.ssh_link(), through_ssh) {
+        (Some(link), Ok((port, _))) => println!("Through SSH, when only SSH's port {port} reaches this computer:\n\n  {link}\n"),
+        (_, Err(why)) => println!("No way through SSH: {why}.\n"),
+        _ => {}
+    }
     if let Some(local) = net::local_address()
         && private(local) {
             println!("This computer is behind a router: on the router, forward TCP port {} to {local}.", settings.port);
@@ -280,8 +295,11 @@ fn report() -> io::Result<()> {
 
 fn remove() -> io::Result<()> {
     privileged()?;
-    let port = ServerSettings::load().map(|s| s.port);
-    system::remove(port)?;
+    let settings = ServerSettings::load();
+    if let Some((_, user)) = settings.as_ref().and_then(|s| s.ssh.clone()) {
+        system::disallow_ssh_key(&user);
+    }
+    system::remove(settings.map(|s| s.port))?;
     println!("tunnel is removed, and everything it added");
     Ok(())
 }

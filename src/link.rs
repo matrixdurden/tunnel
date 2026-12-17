@@ -7,12 +7,26 @@
 //! The token proves the client to the server; the pin is the SHA-256 of the server's certificate, so the client trusts
 //! that certificate alone; the name is what the client says it is visiting, all the network in between can read.
 //!
+//! A link may also carry a way through SSH (`ssh`): the SSH port, the user and a key of its own that may do nothing
+//! but reach the tunnel's server inside the computer (`system::allow_ssh_key`). It is for a server whose router lets
+//! only SSH in; the client goes through SSH, and inside it through the same TLS as ever.
+//!
 //! The first releases wrote `tunnel://<token>@<host>:<port>?pin=<pin>&sni=<name>`; such a link is still read.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+/// A link without a way through SSH, and one with it.
 const VERSION: u8 = 1;
+const WITH_SSH: u8 = 2;
+
+/// The way through SSH: the port SSH answers on, the user, and the seed of the link's own Ed25519 key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ssh {
+    pub port: u16,
+    pub user: String,
+    pub key: [u8; 32],
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
@@ -21,6 +35,7 @@ pub struct Link {
     pub port: u16,
     pub pin: [u8; 32],
     pub sni: String,
+    pub ssh: Option<Ssh>,
 }
 
 impl Link {
@@ -43,14 +58,23 @@ impl Link {
 
     fn decode(bytes: &[u8]) -> Option<Link> {
         let mut reader = Reader { bytes, at: 0 };
-        if reader.take(1)? != [VERSION] {
+        let version = reader.take(1)?[0];
+        if version != VERSION && version != WITH_SSH {
             return None;
         }
         let (token, host) = (reader.string()?, reader.string()?);
         let port = u16::from_be_bytes(reader.take(2)?.try_into().ok()?);
         let pin: [u8; 32] = reader.take(32)?.try_into().ok()?;
         let sni = reader.string()?;
-        (reader.at == bytes.len()).then_some(Link { token, host, port, pin, sni })
+        let ssh = if version == WITH_SSH {
+            let port = u16::from_be_bytes(reader.take(2)?.try_into().ok()?);
+            let user = reader.string()?;
+            let key: [u8; 32] = reader.take(32)?.try_into().ok()?;
+            Some(Ssh { port, user, key })
+        } else {
+            None
+        };
+        (reader.at == bytes.len()).then_some(Link { token, host, port, pin, sni, ssh })
     }
 
     /// The form of the first releases.
@@ -72,7 +96,7 @@ impl Link {
         let pin = URL_SAFE_NO_PAD.decode(pin.ok_or("no pin")?).map_err(|_| "the pin is not base64")?;
         let pin: [u8; 32] = pin.try_into().map_err(|_| "the pin is not 32 bytes")?;
         let sni = sni.ok_or("no sni")?;
-        Ok(Link { token: token.to_string(), host: host.to_string(), port, pin, sni: sni.to_string() })
+        Ok(Link { token: token.to_string(), host: host.to_string(), port, pin, sni: sni.to_string(), ssh: None })
     }
 
     /// The host and port as they are dialed: an IPv6 address in brackets.
@@ -103,7 +127,7 @@ impl<'a> Reader<'a> {
 
 impl std::fmt::Display for Link {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut bytes = vec![VERSION];
+        let mut bytes = vec![if self.ssh.is_some() { WITH_SSH } else { VERSION }];
         let mut string = |s: &str| {
             bytes.push(s.len() as u8);
             bytes.extend_from_slice(s.as_bytes());
@@ -114,6 +138,12 @@ impl std::fmt::Display for Link {
         bytes.extend_from_slice(&self.pin);
         bytes.push(self.sni.len() as u8);
         bytes.extend_from_slice(self.sni.as_bytes());
+        if let Some(ssh) = &self.ssh {
+            bytes.extend_from_slice(&ssh.port.to_be_bytes());
+            bytes.push(ssh.user.len() as u8);
+            bytes.extend_from_slice(ssh.user.as_bytes());
+            bytes.extend_from_slice(&ssh.key);
+        }
         write!(f, "tunnel:{}", URL_SAFE_NO_PAD.encode(bytes))
     }
 }
@@ -123,7 +153,7 @@ mod tests {
     use super::*;
 
     fn link(host: &str) -> Link {
-        Link { token: "abc_DEF-123".into(), host: host.into(), port: 443, pin: [7; 32], sni: "www.example.com".into() }
+        Link { token: "abc_DEF-123".into(), host: host.into(), port: 443, pin: [7; 32], sni: "www.example.com".into(), ssh: None }
     }
 
     #[test]
@@ -131,6 +161,13 @@ mod tests {
         for host in ["203.0.113.7", "vpn.example.com", "2001:db8::1"] {
             assert_eq!(Link::parse(&link(host).to_string()), Ok(link(host)));
         }
+    }
+
+    #[test]
+    fn a_way_through_ssh_reads_back() {
+        let mut through = link("203.0.113.7");
+        through.ssh = Some(Ssh { port: 60001, user: "someone".into(), key: [3; 32] });
+        assert_eq!(Link::parse(&through.to_string()), Ok(through));
     }
 
     #[test]

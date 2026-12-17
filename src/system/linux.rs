@@ -167,6 +167,57 @@ pub fn report_folder(here: PathBuf) -> PathBuf {
     home.or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or(here)
 }
 
+/// The way into this computer through its SSH, when SSH lets the links' key reach the tunnel's server on `port`:
+/// SSH's port and the user (the person who ran sudo). Otherwise why not.
+pub fn ssh_door(port: u16) -> Result<(u16, String), String> {
+    let settings = output("sshd", &["-T"]);
+    if settings.is_empty() {
+        return Err("there is no SSH server here".into());
+    }
+    let value = |name: &str| settings.lines().find_map(|l| l.strip_prefix(&format!("{name} "))).map(str::trim).unwrap_or("");
+    let user = std::env::var("SUDO_USER").map_err(|_| "it is made by the person who runs tunnel with sudo")?;
+    let allowed = value("allowusers");
+    if !allowed.is_empty() && !allowed.split_whitespace().any(|u| u == user) {
+        return Err(format!("SSH does not let {user} in"));
+    }
+    if !matches!(value("allowtcpforwarding"), "yes" | "all" | "local") || value("disableforwarding") == "yes" {
+        return Err("SSH does not forward".into());
+    }
+    let open = value("permitopen");
+    if !(open.is_empty() || open == "any" || open.split_whitespace().any(|o| o == "127.0.0.1:*" || o == format!("127.0.0.1:{port}"))) {
+        return Err(format!("SSH does not open 127.0.0.1:{port}"));
+    }
+    let ssh_port = value("port").split_whitespace().next().and_then(|p| p.parse().ok()).ok_or("SSH says no port")?;
+    Ok((ssh_port, user))
+}
+
+fn keys_file(user: &str) -> PathBuf {
+    PathBuf::from(output("getent", &["passwd", user]).split(':').nth(5).unwrap_or("").trim()).join(".ssh/authorized_keys2")
+}
+
+/// Lets the links' SSH key in for `user`, in `authorized_keys2`: the file sshd reads beside `authorized_keys`,
+/// which stays untouched. The line replaces one of the same name.
+pub fn allow_ssh_key(user: &str, line: &str) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = keys_file(user);
+    let mut lines: Vec<String> = fs::read_to_string(&path).unwrap_or_default().lines().filter(|l| !l.ends_with(&format!(" {}", crate::state::SSH_KEY_NAME))).map(String::from).collect();
+    lines.push(line.to_string());
+    let next = path.with_extension("next");
+    fs::write(&next, lines.join("\n") + "\n")?;
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o600))?;
+    let owner = format!("{user}:");
+    run("chown", &[&owner, &next.to_string_lossy()])?;
+    fs::rename(&next, &path)
+}
+
+/// Takes the links' SSH key out; the file goes when nothing else is in it.
+pub fn disallow_ssh_key(user: &str) {
+    let path = keys_file(user);
+    let Ok(text) = fs::read_to_string(&path) else { return };
+    let kept: Vec<&str> = text.lines().filter(|l| !l.ends_with(&format!(" {}", crate::state::SSH_KEY_NAME))).collect();
+    let _ = if kept.iter().all(|l| l.trim().is_empty()) { fs::remove_file(&path) } else { fs::write(&path, kept.join("\n") + "\n") };
+}
+
 /// A command's own connections carry the mark already (it runs as root): nothing to do.
 pub fn own_connections_outside() {}
 

@@ -129,7 +129,8 @@ fn block(title: &str) -> Block<'_> {
 
 /// Draws the screen.
 pub fn draw(frame: &mut Frame, view: &View) {
-    let [head, middle, log, keys] = Layout::vertical([Constraint::Length(4), Constraint::Length(10), Constraint::Min(3), Constraint::Length(2)]).areas(frame.area());
+    let said = view.said.iter().map(|l| (l.len() as u16 + 2).div_ceil(frame.area().width.max(1))).sum::<u16>().max(1);
+    let [head, middle, log, keys] = Layout::vertical([Constraint::Length(4), Constraint::Length(10), Constraint::Min(3), Constraint::Length(1 + said)]).areas(frame.area());
     draw_head(frame, head, view);
     let [modes, speed] = Layout::horizontal([Constraint::Length(44), Constraint::Min(30)]).areas(middle);
     draw_modes(frame, modes, view);
@@ -203,8 +204,9 @@ fn draw_keys(frame: &mut Frame, area: Rect, view: &View) {
     let key = |k: &'static str, what: &'static str| [Span::styled(format!(" {k} "), Style::new().add_modifier(Modifier::REVERSED)), Span::raw(format!(" {what}  "))];
     let mut help: Vec<Span> = vec![Span::raw(" ")];
     help.extend([key("↑↓", "choose"), key("enter", "use"), key("u", "update"), key("r", "report"), key("q", "quit")].into_iter().flatten());
-    let said = view.said.last().cloned().unwrap_or_default();
-    frame.render_widget(Paragraph::new(vec![Line::from(help), Line::from(Span::styled(format!(" {said}"), Style::new().fg(Color::Gray)))]), area);
+    let mut lines = vec![Line::from(help)];
+    lines.extend(view.said.iter().map(|said| Line::from(Span::styled(format!(" {said}"), Style::new().fg(Color::Gray)))));
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
 }
 
 fn draw_typing(frame: &mut Frame, text: &str) {
@@ -241,11 +243,13 @@ fn run_choice(choice: Choice, view: &View) -> Option<Vec<&'static str>> {
     }
 }
 
-/// The answer worth showing: a link when there is one (`tunnel server` gives it), else the last line.
+/// The answer worth showing: the links when there are (`tunnel server` gives them), else the last line.
 fn worth(lines: Vec<String>) -> Vec<String> {
-    match lines.iter().find(|l| l.starts_with("tunnel:")) {
-        Some(link) => vec![format!("the link: {link}")],
-        None => lines,
+    let links: Vec<&String> = lines.iter().filter(|l| l.starts_with("tunnel:")).collect();
+    match links.as_slice() {
+        [] => lines.last().cloned().into_iter().collect(),
+        [link] => vec![format!("the link: {link}")],
+        [link, ssh, ..] => vec![format!("the link: {link}"), format!("through SSH: {ssh}")],
     }
 }
 

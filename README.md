@@ -68,6 +68,17 @@ It makes a key, a certificate and a token once, opens TCP port 443 in the firewa
 Windows Firewall on Windows), starts the server and prints the link. Running it again prints the same link. A computer
 behind a router needs the router to forward TCP 443 to it: the command says so, with the address to forward to.
 
+### Through SSH, when the router lets only SSH in
+
+On Linux, when the computer's OpenSSH lets the person who runs `tunnel server` forward to `127.0.0.1`, the command
+prints a second link, through SSH's port. That link carries a key of its own, which `tunnel server` writes to the
+person's `~/.ssh/authorized_keys2`, beside `authorized_keys` (left untouched), with what it may do: nothing but reach the
+tunnel's server inside the computer (`restrict,port-forwarding,permitopen="127.0.0.1:443",command="/bin/false"`). It
+opens no shell and runs no command. The client logs in with it, opens a channel to the server, and goes through it with
+the same TLS as ever. `tunnel server off` and `tunnel remove` take the key away.
+
+To the network in between, this way looks like SSH, not HTTPS: a network that blocks SSH blocks it.
+
 A client of the server reaches the internet and the server's own programs: a connection to the server's address
 reaches the server itself (`127.0.0.1`).
 

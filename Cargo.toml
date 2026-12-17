@@ -1,6 +1,6 @@
 [package]
 name = "tunnel"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "A computer's traffic past network blocks: past DPI filters without a server, or through a server of one's own"
 license = "MIT"
@@ -17,6 +17,7 @@ http = "1.6.0"
 ipstack = "1.1.1"
 ratatui = "0.30.2"
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
+russh = "0.66.2"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "logging", "tls12"] }
 socket2 = "0.6.7"
 tokio = { version = "1.54.2", features = ["full"] }

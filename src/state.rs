@@ -141,10 +141,23 @@ pub struct ServerSettings {
     pub sni: String,
     pub certificate: Vec<u8>,
     pub key: Vec<u8>,
+    /// The way through SSH, when the computer's SSH lets it: its port and user.
+    pub ssh: Option<(u16, String)>,
+    /// The seed of the SSH key the links carry.
+    pub ssh_key: [u8; 32],
 }
 
 /// The site a client says it visits, unless the server's settings name another.
 pub const SNI: &str = "www.microsoft.com";
+
+/// The name the links' SSH key goes by in `authorized_keys2`.
+pub const SSH_KEY_NAME: &str = "tunnel-server";
+
+fn new_seed() -> [u8; 32] {
+    let mut seed = [0u8; 32];
+    let _ = aws_lc_rs::rand::fill(&mut seed);
+    seed
+}
 
 impl ServerSettings {
     pub fn load() -> Option<ServerSettings> {
@@ -157,6 +170,8 @@ impl ServerSettings {
             sni: value("sni").unwrap_or_else(|| SNI.to_string()),
             certificate: fs::read(file("server.crt")).ok()?,
             key: fs::read(file("server.key")).ok()?,
+            ssh: value("ssh_port").and_then(|p| p.parse().ok()).zip(value("ssh_user")),
+            ssh_key: fs::read(file("server.ssh")).ok().and_then(|k| k.try_into().ok()).unwrap_or_else(new_seed),
         })
     }
 
@@ -165,17 +180,36 @@ impl ServerSettings {
         let (certificate, key) = crate::tls::new_certificate()?;
         let mut token = [0u8; 24];
         aws_lc_rs::rand::fill(&mut token).map_err(|_| "no randomness".to_string())?;
-        Ok(ServerSettings { port, address, token: URL_SAFE_NO_PAD.encode(token), sni: SNI.to_string(), certificate, key })
+        Ok(ServerSettings { port, address, token: URL_SAFE_NO_PAD.encode(token), sni: SNI.to_string(), certificate, key, ssh: None, ssh_key: new_seed() })
     }
 
     pub fn save(&self) -> io::Result<()> {
         write_private("server.key", &self.key)?;
         write_private("server.crt", &self.certificate)?;
-        let text = format!("port = {}\naddress = {}\ntoken = {}\nsni = {}\n", self.port, self.address, self.token, self.sni);
+        write_private("server.ssh", &self.ssh_key)?;
+        let mut text = format!("port = {}\naddress = {}\ntoken = {}\nsni = {}\n", self.port, self.address, self.token, self.sni);
+        if let Some((port, user)) = &self.ssh {
+            text += &format!("ssh_port = {port}\nssh_user = {user}\n");
+        }
         write_private("server.conf", text.as_bytes())
     }
 
+    /// The link straight to the server's port.
     pub fn link(&self) -> Link {
-        Link { token: self.token.clone(), host: self.address.clone(), port: self.port, pin: crate::tls::pin(&self.certificate), sni: self.sni.clone() }
+        Link { token: self.token.clone(), host: self.address.clone(), port: self.port, pin: crate::tls::pin(&self.certificate), sni: self.sni.clone(), ssh: None }
+    }
+
+    /// The link through SSH, when there is a way.
+    pub fn ssh_link(&self) -> Option<Link> {
+        let (port, user) = self.ssh.clone()?;
+        Some(Link { ssh: Some(crate::link::Ssh { port, user, key: self.ssh_key }), ..self.link() })
+    }
+
+    /// The line `authorized_keys2` holds for the links' SSH key: it may do nothing but reach the tunnel's server,
+    /// inside the computer.
+    pub fn ssh_key_line(&self) -> String {
+        use russh::keys::ssh_key::{PublicKey, private::Ed25519Keypair};
+        let public = PublicKey::from(Ed25519Keypair::from_seed(&self.ssh_key).public).to_openssh().unwrap_or_default();
+        format!("restrict,port-forwarding,permitopen=\"127.0.0.1:{}\",command=\"/bin/false\" {public} {SSH_KEY_NAME}", self.port)
     }
 }
