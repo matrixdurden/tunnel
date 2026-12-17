@@ -134,7 +134,7 @@ fn unit(service: Service) -> String {
         ),
         Service::Server => format!(
             "[Unit]\nDescription=tunnel: the server\nAfter=network-online.target\nWants=network-online.target\n\n\
-             [Service]\nExecStart={BINARY} run server\nRestart=on-failure\nRestartSec=2\nLimitNOFILE=1048576\n"
+             [Service]\nExecStart={BINARY} run server\nExecStopPost={BINARY} run server-cleanup\nRestart=on-failure\nRestartSec=2\nLimitNOFILE=1048576\n"
         ),
     }
 }
@@ -216,6 +216,49 @@ pub fn disallow_ssh_key(user: &str) {
     let Ok(text) = fs::read_to_string(&path) else { return };
     let kept: Vec<&str> = text.lines().filter(|l| !l.ends_with(&format!(" {}", crate::state::SSH_KEY_NAME))).collect();
     let _ = if kept.iter().all(|l| l.trim().is_empty()) { fs::remove_file(&path) } else { fs::write(&path, kept.join("\n") + "\n") };
+}
+
+/// The table that sends what the internet sends to SSH's port to the server instead, while the server shares it.
+const SHARE_TABLE: &str = "tunnel_share";
+
+/// SSH's port shared with the server: what comes to it from outside the computer's own networks goes to the server,
+/// which gives SSH what is SSH's. Connections already open, and those from the home network, stay as they are.
+/// Dropping it, or the server's service stopping however it stops (`run server-cleanup`), gives SSH its port back.
+pub struct SharedDoor;
+
+impl SharedDoor {
+    pub fn open(ssh: u16, server: u16) -> io::Result<SharedDoor> {
+        unshare();
+        let rules = format!(
+            "table ip {SHARE_TABLE} {{\n\
+             chain pre {{ type nat hook prerouting priority dstnat; policy accept; \
+             ip saddr != {{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16 }} tcp dport {ssh} redirect to :{server}; }}\n\
+             }}\n"
+        );
+        nft(&rules).map_err(|e| io::Error::other(format!("sharing SSH's port: {e}")))?;
+        crate::say(&format!("SSH's port {ssh} is shared: what is not SSH comes to the server"));
+        Ok(SharedDoor)
+    }
+}
+
+impl Drop for SharedDoor {
+    fn drop(&mut self) {
+        unshare();
+    }
+}
+
+/// Gives SSH its port back.
+pub fn unshare() {
+    let _ = run("nft", &["delete", "table", "ip", SHARE_TABLE]);
+}
+
+/// Whether SSH answers on a port of this computer: what may share it.
+pub fn ssh_answers(port: u16) -> bool {
+    use std::io::Read;
+    let Ok(mut tcp) = std::net::TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port).into(), std::time::Duration::from_secs(3)) else { return false };
+    let _ = tcp.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+    let mut banner = [0u8; 4];
+    tcp.read_exact(&mut banner).is_ok() && &banner == b"SSH-"
 }
 
 /// A command's own connections carry the mark already (it runs as root): nothing to do.

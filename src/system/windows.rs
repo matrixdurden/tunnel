@@ -130,6 +130,21 @@ pub fn cleanup() {
     let _ = powershell(&giving_back());
 }
 
+/// Sharing SSH's port is a Linux server's.
+pub struct SharedDoor;
+
+impl SharedDoor {
+    pub fn open(_ssh: u16, _server: u16) -> io::Result<SharedDoor> {
+        Err(io::Error::other("sharing SSH's port is made on Linux"))
+    }
+}
+
+pub fn unshare() {}
+
+pub fn ssh_answers(_port: u16) -> bool {
+    false
+}
+
 /// The way through SSH is made on a Linux server, with OpenSSH.
 pub fn ssh_door(_port: u16) -> Result<(u16, String), String> {
     Err("a way through SSH is made on Linux".into())

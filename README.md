@@ -33,6 +33,7 @@ tunnel on <link>          all traffic through your server; the link is kept, lat
 tunnel off                back to the normal connection (stops the server too)
 tunnel server [address]   makes this computer a server and prints its link
 tunnel server off         stops the server alone
+tunnel server share <port>  shares SSH's port with the server (Linux); `share off` undoes it
 tunnel status             what is on, in a line
 tunnel update             installs the latest release, and starts again what was running
 tunnel report             writes tunnel-report.txt here, to send when something does not work
@@ -78,6 +79,16 @@ opens no shell and runs no command. The client logs in with it, opens a channel 
 the same TLS as ever. `tunnel server off` and `tunnel remove` take the key away.
 
 To the network in between, this way looks like SSH, not HTTPS: a network that blocks SSH blocks it.
+
+### Sharing SSH's port, when the router lets only SSH in and the network blocks SSH
+
+`tunnel server share <ssh port>` (Linux) makes the server answer on SSH's port too. What comes to that port from the
+internet goes to the server first: a connection that begins as TLS is the tunnel's, any other (SSH, which says who it
+is first, or a client that waits for the server) goes on to SSH as it came. SSH's settings and port stay as they are,
+connections already open are not cut, and the home network reaches SSH straight. SSH sees each outside address as one
+of its own loopback addresses (`a.b.c.d` as `127.b.c.d`), so that it can still count the failures of each. When the
+server stops, however it stops, SSH has its port back at once. The link to use then is the one through that port;
+`tunnel server share off` undoes it.
 
 A client of the server reaches the internet and the server's own programs: a connection to the server's address
 reaches the server itself (`127.0.0.1`).

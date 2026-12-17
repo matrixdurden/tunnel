@@ -39,6 +39,9 @@ tunnel: this computer's traffic past network blocks
   tunnel server [address] makes this computer a server and prints its link; the address is the one clients
                           dial (found by itself when left out)
   tunnel server off       stops the server alone
+  tunnel server share <ssh port>
+                          shares SSH's port with the server, for a router that lets only SSH in: what comes to
+                          it from the internet and is not SSH goes to the server (Linux); `share off` undoes it
   tunnel status           what is on, in a line
   tunnel update           installs the latest release, and starts again what was running
   tunnel report           writes tunnel-report.txt here, to send when something does not work: what is on,
@@ -172,6 +175,30 @@ fn turn_off() -> io::Result<()> {
     Ok(())
 }
 
+/// Shares SSH's port with the server, for a router that lets only SSH in: what comes to that port from the internet
+/// and begins as TLS is the server's, the rest goes on to SSH.
+fn share(port: Option<u16>) -> io::Result<()> {
+    privileged()?;
+    let mut settings = ServerSettings::load().ok_or_else(|| io::Error::other("there is no server here yet: tunnel server"))?;
+    if let Some(port) = port
+        && !system::ssh_answers(port)
+    {
+        return Err(io::Error::other(format!("SSH does not answer on port {port} here: only SSH's port is shared")));
+    }
+    settings.share = port;
+    settings.save()?;
+    system::install()?;
+    if system::running(Service::Server) {
+        system::start(Service::Server)?;
+        settled(Service::Server)?;
+    }
+    match settings.shared_link() {
+        Some(link) => println!("● SSH's port {} is shared with the server: what is not SSH comes to the server\n\nThe link through it:\n\n  {link}\n", settings.share.unwrap_or_default()),
+        None => println!("○ SSH's port is SSH's alone"),
+    }
+    Ok(())
+}
+
 fn server_off() -> io::Result<()> {
     privileged()?;
     system::stop(Service::Server)?;
@@ -273,6 +300,9 @@ fn make_server(address: Option<&str>) -> io::Result<()> {
     settled(Service::Server)?;
     state::set_wanted(state::Wanted { server: true, ..state::wanted() })?;
     println!("● server on port {}\n\nThe link, for `tunnel on` on the computers that use this server:\n\n  {}\n", settings.port, settings.link());
+    if let Some(link) = settings.shared_link() {
+        println!("Through SSH's port {}, which the server shares:\n\n  {link}\n", settings.share.unwrap_or_default());
+    }
     match (settings.ssh_link(), through_ssh) {
         (Some(link), Ok((port, _))) => println!("Through SSH, when only SSH's port {port} reaches this computer:\n\n  {link}\n"),
         (_, Err(why)) => println!("No way through SSH: {why}.\n"),
@@ -328,6 +358,11 @@ fn main() -> ExitCode {
         ["off"] => turn_off(),
         ["server"] => make_server(None),
         ["server", "off"] => server_off(),
+        ["server", "share", "off"] => share(None),
+        ["server", "share", port] => match port.parse() {
+            Ok(port) => share(Some(port)),
+            Err(_) => Err(io::Error::other(format!("not a port: {port}"))),
+        },
         ["server", address] => make_server(Some(address)),
         ["report"] => report(),
         ["remove"] => remove(),
@@ -338,6 +373,10 @@ fn main() -> ExitCode {
             Ok(())
         }
         ["run", "start-up"] => start_up(),
+        ["run", "server-cleanup"] => {
+            system::unshare();
+            Ok(())
+        }
         ["update"] => update::run(),
         ["version" | "--version"] => {
             println!("{}", env!("CARGO_PKG_VERSION"));

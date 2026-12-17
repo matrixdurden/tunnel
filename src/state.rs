@@ -145,6 +145,8 @@ pub struct ServerSettings {
     pub ssh: Option<(u16, String)>,
     /// The seed of the SSH key the links carry.
     pub ssh_key: [u8; 32],
+    /// SSH's port, when the server shares it: what the internet sends there comes to the server first.
+    pub share: Option<u16>,
 }
 
 /// The site a client says it visits, unless the server's settings name another.
@@ -172,6 +174,7 @@ impl ServerSettings {
             key: fs::read(file("server.key")).ok()?,
             ssh: value("ssh_port").and_then(|p| p.parse().ok()).zip(value("ssh_user")),
             ssh_key: fs::read(file("server.ssh")).ok().and_then(|k| k.try_into().ok()).unwrap_or_else(new_seed),
+            share: value("share").and_then(|p| p.parse().ok()),
         })
     }
 
@@ -180,7 +183,7 @@ impl ServerSettings {
         let (certificate, key) = crate::tls::new_certificate()?;
         let mut token = [0u8; 24];
         aws_lc_rs::rand::fill(&mut token).map_err(|_| "no randomness".to_string())?;
-        Ok(ServerSettings { port, address, token: URL_SAFE_NO_PAD.encode(token), sni: SNI.to_string(), certificate, key, ssh: None, ssh_key: new_seed() })
+        Ok(ServerSettings { port, address, token: URL_SAFE_NO_PAD.encode(token), sni: SNI.to_string(), certificate, key, ssh: None, ssh_key: new_seed(), share: None })
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -191,12 +194,20 @@ impl ServerSettings {
         if let Some((port, user)) = &self.ssh {
             text += &format!("ssh_port = {port}\nssh_user = {user}\n");
         }
+        if let Some(port) = self.share {
+            text += &format!("share = {port}\n");
+        }
         write_private("server.conf", text.as_bytes())
     }
 
     /// The link straight to the server's port.
     pub fn link(&self) -> Link {
         Link { token: self.token.clone(), host: self.address.clone(), port: self.port, pin: crate::tls::pin(&self.certificate), sni: self.sni.clone(), ssh: None }
+    }
+
+    /// The link to SSH's port shared, when the server shares it.
+    pub fn shared_link(&self) -> Option<Link> {
+        Some(Link { port: self.share?, ..self.link() })
     }
 
     /// The link through SSH, when there is a way.

@@ -48,6 +48,16 @@ pub fn listen(port: u16) -> io::Result<TcpListener> {
 }
 
 pub async fn serve(settings: ServerSettings) -> io::Result<()> {
+    // SSH's port, shared: what the internet sends there comes here, and what is SSH goes on to SSH.
+    let _shared_door = match settings.share {
+        Some(ssh) => Some(crate::system::SharedDoor::open(ssh, settings.port)?),
+        None => None,
+    };
+    work(settings).await
+}
+
+/// The server's work on its port; a shared port's SSH connections included.
+async fn work(settings: ServerSettings) -> io::Result<()> {
     let config = tls::server(settings.certificate.clone(), settings.key.clone()).map_err(io::Error::other)?;
     let acceptor = tokio_rustls::TlsAcceptor::from(config);
     let mut own = vec![IpAddr::V4(Ipv4Addr::LOCALHOST)];
@@ -71,13 +81,58 @@ pub async fn serve(settings: ServerSettings) -> io::Result<()> {
         };
         let _ = tcp.set_nodelay(true);
         let (acceptor, shared) = (acceptor.clone(), shared.clone());
+        let share = settings.share;
         tokio::spawn(async move {
+            if let Some(ssh) = share
+                && !begins_tls(&tcp).await
+            {
+                if let Err(e) = to_ssh(tcp, from, ssh).await {
+                    crate::say(&format!("{from} to SSH: {e}"));
+                }
+                return;
+            }
             if let Err(e) = connection(tcp, acceptor, shared).await
                 && e.kind() != io::ErrorKind::UnexpectedEof {
                     crate::say(&format!("{from}: {e}"));
                 }
         });
     }
+}
+
+/// Whether a connection begins with a TLS record. A client of SSH says who it is first, a TLS client sends its hello:
+/// a client that says nothing for two seconds is one of SSH's that waits for the server.
+async fn begins_tls(tcp: &tokio::net::TcpStream) -> bool {
+    let mut first = [0u8; 1];
+    matches!(tokio::time::timeout(Duration::from_secs(2), tcp.peek(&mut first)).await, Ok(Ok(1)) if first[0] == 0x16)
+}
+
+/// A connection that is not the tunnel's, given to SSH as it came. SSH sees it from a loopback address made of the
+/// one it came from (`a.b.c.d` as `127.b.c.d`): SSH keeps count of each address that fails, and so it still can.
+async fn to_ssh(mut tcp: tokio::net::TcpStream, from: SocketAddr, port: u16) -> io::Result<()> {
+    let source = match from.ip() {
+        IpAddr::V4(ip) => {
+            let [_, b, c, d] = ip.octets();
+            Ipv4Addr::new(127, b, c, d.max(1))
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(v4) => {
+                let [_, b, c, d] = v4.octets();
+                Ipv4Addr::new(127, b, c, d.max(1))
+            }
+            None => Ipv4Addr::LOCALHOST,
+        },
+    };
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    if socket.bind(SocketAddr::new(source.into(), 0)).is_err() {
+        // Loopback addresses beside 127.0.0.1 are a Linux thing.
+        drop(socket);
+        let mut ssh = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
+        tokio::io::copy_bidirectional(&mut tcp, &mut ssh).await?;
+        return Ok(());
+    }
+    let mut ssh = socket.connect(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)).await?;
+    tokio::io::copy_bidirectional(&mut tcp, &mut ssh).await?;
+    Ok(())
 }
 
 async fn connection(tcp: tokio::net::TcpStream, acceptor: tokio_rustls::TlsAcceptor, shared: Arc<Shared>) -> io::Result<()> {
@@ -209,6 +264,51 @@ mod tests {
         let mut got = [0; 7];
         stream.read_exact(&mut got).await.unwrap();
         assert_eq!(&got, b"through");
+    }
+
+    #[tokio::test]
+    async fn a_shared_port_gives_ssh_what_is_ssh_and_takes_the_rest() {
+        // A stand-in for SSH: it says who it is, then echoes.
+        let ssh = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ssh_port = ssh.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = ssh.accept().await.unwrap();
+                tokio::spawn(async move {
+                    socket.write_all(b"SSH-2.0-stand-in\r\n").await.unwrap();
+                    let mut buf = [0; 64];
+                    while let Ok(n) = socket.read(&mut buf).await {
+                        if n == 0 || socket.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut settings = ServerSettings::new("127.0.0.1".into(), port).unwrap();
+        settings.share = Some(ssh_port);
+        let link = settings.link();
+        tokio::spawn(work(settings));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // An SSH client says who it is first: it reaches SSH.
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        client.write_all(b"SSH-2.0-client\r\n").await.unwrap();
+        let mut got = [0; 18];
+        client.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"SSH-2.0-stand-in\r\n");
+        // One that waits for the server first reaches SSH too.
+        let mut quiet = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut got = [0; 4];
+        quiet.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"SSH-");
+        // TLS is the tunnel's.
+        let remote = Remote::new(link).await.unwrap();
+        let answer = remote.ask(crate::dns::ask("localhost", crate::dns::A)).await;
+        assert!(answer.is_ok() || answer.as_ref().unwrap_err().kind() != io::ErrorKind::PermissionDenied, "{answer:?}");
+        let mut stream = remote.open("/t", "127.0.0.1:9".parse().unwrap()).await.unwrap();
+        let refused = stream.read(&mut [0; 8]).await;
+        assert!(refused.is_err() || refused.unwrap() == 0, "the tunnel answered as the tunnel does");
     }
 
     #[tokio::test]
