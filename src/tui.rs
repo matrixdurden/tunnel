@@ -243,7 +243,7 @@ fn run_choice(choice: Choice, view: &View) -> Option<Vec<&'static str>> {
 
 /// The answer worth showing: a link when there is one (`tunnel server` gives it), else the last line.
 fn worth(lines: Vec<String>) -> Vec<String> {
-    match lines.iter().find(|l| l.starts_with("tunnel://")) {
+    match lines.iter().find(|l| l.starts_with("tunnel:")) {
         Some(link) => vec![format!("the link: {link}")],
         None => lines,
     }
@@ -382,7 +382,7 @@ mod tests {
     fn an_off_tunnel_says_so_and_a_link_is_asked_for() {
         let mut view = view();
         view.client = None;
-        view.typing = Some("tunnel://".into());
+        view.typing = Some("tunnel:".into());
         let shown = screen(&view);
         assert!(shown.contains("○ OFF") && shown.contains("the normal connection"));
         assert!(shown.contains("paste the link"));
