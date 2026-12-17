@@ -104,6 +104,9 @@ reaches the server itself (`127.0.0.1`).
   trusts only the certificate the link pins, and the server takes only requests with the link's token: anyone else
   gets an ordinary web server's 404 page. The server cuts its own first messages too, for a server in a filtered
   country.
+- **Public sites.** DNS over HTTPS, updates and the report check public sites against the well-known authorities and
+  those the computer itself trusts, as its browsers do: an antivirus or a network that opens HTTPS adds its own there.
+  The way to the server trusts only the certificate its link pins.
 - **When it fails.** A link is tried before anything changes. If the client crashes, the routes go with its interface
   and traffic takes the normal way, and the DNS settings come back: on Linux in the service's last step, on Windows
   after two restarts that did not hold.

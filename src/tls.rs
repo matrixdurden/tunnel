@@ -52,9 +52,22 @@ pub fn pinned(pin: [u8; 32]) -> Arc<ClientConfig> {
     Arc::new(config)
 }
 
-/// The client of the public resolvers.
+/// The authorities a public site is checked against: the well-known ones, and those the computer itself trusts, as its
+/// browsers do (an antivirus or a company's network that opens HTTPS adds its own there), read once.
+fn roots() -> rustls::RootCertStore {
+    static ROOTS: std::sync::OnceLock<rustls::RootCertStore> = std::sync::OnceLock::new();
+    ROOTS
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+            let (_, _) = roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            roots
+        })
+        .clone()
+}
+
+/// The client of public sites: the resolvers, GitHub for updates, the report's checks.
 pub fn public() -> Arc<ClientConfig> {
-    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let roots = roots();
     let mut config = ClientConfig::builder_with_provider(provider()).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
     config.alpn_protocols = vec![b"h2".to_vec()];
     Arc::new(config)
